@@ -30,16 +30,16 @@
 #include <BLE2902.h>
 
 // ─── BLE UUIDs (must match mobile app) ─────────────────────
-#define WIFI_PROV_SERVICE_UUID    "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
-#define WIFI_SSID_CHAR_UUID       "beb5483e-36e1-4688-b7f5-ea07361b26a8"
-#define WIFI_PASS_CHAR_UUID       "beb5483f-36e1-4688-b7f5-ea07361b26a8"
-#define WIFI_STATUS_CHAR_UUID     "beb54840-36e1-4688-b7f5-ea07361b26a8"
-#define WIFI_CMD_CHAR_UUID        "beb54841-36e1-4688-b7f5-ea07361b26a8"
+#define WIFI_PROV_SERVICE_UUID    ""
+#define WIFI_SSID_CHAR_UUID       ""
+#define WIFI_PASS_CHAR_UUID       ""
+#define WIFI_STATUS_CHAR_UUID     ""
+#define WIFI_CMD_CHAR_UUID        ""
 
 // ─── Supabase Configuration ────────────────────────────────
-const char* supabaseUrlConfig = "https://bhnvknbfimtalosfczcf.supabase.co/rest/v1/device_config?device_id=eq.ESP32_MAIN_GATEWAY&select=*";
-const char* supabaseUrlTelemetry = "https://bhnvknbfimtalosfczcf.supabase.co/rest/v1/telemetry_data";
-const char* supabaseKey = "sb_publishable_mawijktJzll6vYXXxFQcoA_dvUapj30";
+const char* supabaseUrlConfig = "https://";
+const char* supabaseUrlTelemetry = "https://";
+const char* supabaseKey = "sb_publishable";
 const String deviceID = "ESP32_MAIN_GATEWAY";
 
 // ─── MQTT (HiveMQ) Configuration ──────────────────────────
