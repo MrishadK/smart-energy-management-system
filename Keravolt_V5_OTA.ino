@@ -24,9 +24,9 @@
 // Credentials & endpoints
 const char* ssids[] = {"YOUR_WIFI_SSID_1", "YOUR_WIFI_SSID_2"};
 const char* passwords[] = {"YOUR_WIFI_PASS_1", "YOUR_WIFI_PASS_2"};
-const char* supabaseUrlConfig = "https://bhnvknbfimtalosfczcf.supabase.co/rest/v1/device_config?device_id=eq.ESP32_MAIN_GATEWAY&select=*";
-const char* supabaseUrlTelemetry = "https://bhnvknbfimtalosfczcf.supabase.co/rest/v1/telemetry_data";
-const char* supabaseKey = "sb_publishable_mawijktJzll6vYXXxFQcoA_dvUapj30";
+const char* supabaseUrlConfig = "";
+const char* supabaseUrlTelemetry = "https://";
+const char* supabaseKey = "sb_publishable";
 const char* deviceJWT = "";
 const char* mqtt_server = "YOUR_MQTT_BROKER_HOST";
 const char* mqtt_user = "YOUR_MQTT_USERNAME";
