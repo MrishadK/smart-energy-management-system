@@ -1,0 +1,811 @@
+// Domain models for Keravolt solar, battery, and AC telemetry.
+
+enum BatteryTrend { charging, discharging, standby }
+
+/// Detailed battery power-flow classification (Phase 3.6).
+enum BatteryFlowState {
+  charging,
+  discharging,
+  standby,
+  estimatedCharging,
+  estimatedDischarging,
+  unknown,
+}
+
+/// Classifies the PZEM-004T AC output reading into Off, Inverter, or KSEB Grid.
+enum AcSourceMode { off, inverter, ksebGrid }
+
+/// Transport-aware freshness state (Phase 3.11).
+enum FreshnessStatus { live, delayed, stale, offline, unavailable }
+
+/// Supported battery chemistries for SoC lookup & Peukert modeling.
+enum BatteryChemistry {
+  leadAcidFlooded(
+    '12V Lead-Acid (Flooded)',
+    1.18,
+    12.70,
+    10.50,
+    14.40,
+    11.60,
+    11.00,
+  ),
+  leadAcidAgm('12V AGM Lead-Acid', 1.12, 12.85, 10.50, 14.40, 11.75, 11.10),
+  leadAcidGel('12V Gel Lead-Acid', 1.15, 12.80, 10.50, 14.20, 11.70, 11.10),
+  lifepo4('12V LiFePO4 (4S)', 1.03, 13.45, 10.80, 14.40, 12.60, 11.60);
+
+  final String label;
+  final double defaultPeukert;
+  final double fullRestVoltage;
+  final double minVoltage;
+  final double maxChargeVoltage;
+  final double lowVoltage;
+  final double criticalVoltage;
+
+  const BatteryChemistry(
+    this.label,
+    this.defaultPeukert,
+    this.fullRestVoltage,
+    this.minVoltage,
+    this.maxChargeVoltage,
+    this.lowVoltage,
+    this.criticalVoltage,
+  );
+}
+
+/// Calculates simple voltage trend from recent history (newest-first or oldest-first).
+BatteryTrend calculateBatteryTrend(List<SolarTelemetry>? history) {
+  if (history == null || history.length < 2) return BatteryTrend.standby;
+  final valid = history.where((e) => e.batteryVoltageValid).toList();
+  if (valid.length < 2) return BatteryTrend.standby;
+
+  // Ensure chronological difference regardless of list ordering
+  final sorted = List<SolarTelemetry>.from(valid)
+    ..sort(
+      (a, b) =>
+          (a.createdAt ?? DateTime(0)).compareTo(b.createdAt ?? DateTime(0)),
+    );
+  final newest = sorted.last;
+  final lookbackIdx = sorted.length > 5 ? sorted.length - 6 : 0;
+  final past = sorted[lookbackIdx];
+  final diff = newest.batteryVoltage - past.batteryVoltage;
+
+  if (diff > 0.05) return BatteryTrend.charging;
+  if (diff < -0.05) return BatteryTrend.discharging;
+  return BatteryTrend.standby;
+}
+
+double? _toDouble(dynamic value) {
+  if (value is num) {
+    final d = value.toDouble();
+    return d.isFinite ? d : null;
+  }
+  if (value is String) {
+    final d = double.tryParse(value.trim());
+    return (d != null && d.isFinite) ? d : null;
+  }
+  return null;
+}
+
+int? _toInt(dynamic value) {
+  if (value is int) return value;
+  if (value is num) return value.isFinite ? value.toInt() : null;
+  if (value is String) return int.tryParse(value.trim());
+  return null;
+}
+
+class SolarTelemetry {
+  final double solarVoltage;
+  final double solarCurrent;
+  final double solarPower;
+
+  final double batteryVoltage;
+  final double batteryCurrent;
+  final double batteryPower;
+
+  final double gridVoltage;
+  final double gridCurrent;
+  final double gridPower;
+  final double gridFrequency;
+
+  /// Apparent power VA = V * I kept strictly separate from Active Power W.
+  final double gridApparentPowerVa;
+
+  final bool? solarValid;
+  final bool? batteryCurrentValid;
+  final bool? gridValid;
+  final bool batteryVoltageValid;
+  final bool hasBatteryCurrentSensor;
+  final bool gridActivePowerMeasured;
+  final bool gridActivePowerCalculated;
+  final bool gridPowerFactorValid;
+  final bool gridAvailable;
+  final bool? relayStatus;
+  final bool? autoMode;
+  final bool? autoReady;
+  final double? gridEnergy;
+  final double? gridPowerFactor;
+  final int wifiRssi;
+  final DateTime? createdAt;
+
+  // Optional firmware/transport diagnostics (null if not reported by firmware)
+  final String? systemStatus;
+  final int? uptimeSeconds;
+  final int? freeHeapBytes;
+  final String? firmwareVersion;
+  final double? batteryTemperatureC;
+  final String? controlRevision;
+  final String? ackRevision;
+  final String? ackStatus;
+  final String sourceTransport;
+  final int? packetSequence;
+
+  const SolarTelemetry({
+    this.solarVoltage = 0.0,
+    this.solarCurrent = 0.0,
+    this.solarPower = 0.0,
+    this.batteryVoltage = 0.0,
+    this.batteryCurrent = 0.0,
+    this.batteryPower = 0.0,
+    this.gridVoltage = 0.0,
+    this.gridCurrent = 0.0,
+    this.gridPower = 0.0,
+    this.gridFrequency = 0.0,
+    this.gridApparentPowerVa = 0.0,
+    this.solarValid,
+    this.batteryCurrentValid,
+    this.gridValid,
+    this.batteryVoltageValid = false,
+    this.hasBatteryCurrentSensor = false,
+    this.gridActivePowerMeasured = false,
+    this.gridActivePowerCalculated = false,
+    this.gridPowerFactorValid = false,
+    this.gridAvailable = false,
+    this.relayStatus,
+    this.autoMode,
+    this.autoReady,
+    this.gridEnergy,
+    this.gridPowerFactor,
+    this.wifiRssi = 0,
+    this.createdAt,
+    this.systemStatus,
+    this.uptimeSeconds,
+    this.freeHeapBytes,
+    this.firmwareVersion,
+    this.batteryTemperatureC,
+    this.controlRevision,
+    this.ackRevision,
+    this.ackStatus,
+    this.sourceTransport = 'unknown',
+    this.packetSequence,
+  });
+
+  factory SolarTelemetry.fromJson(
+    Map<String, dynamic> json, {
+    String? transport,
+  }) {
+    final rawSolarV = _toDouble(json['solar_voltage']);
+    final rawSolarI = _toDouble(json['solar_current']);
+    final rawSolarP = _toDouble(json['solar_power']);
+
+    final solarV = (rawSolarV ?? 0.0).clamp(0.0, double.infinity);
+    final solarI = (rawSolarI ?? 0.0).abs();
+    final solarP =
+        (rawSolarP ??
+                (rawSolarV != null && rawSolarI != null
+                    ? solarV * solarI
+                    : 0.0))
+            .abs();
+
+    final rawBattV = _toDouble(json['battery_voltage']);
+    final rawBattI = _toDouble(json['battery_current']);
+    final rawBattP = _toDouble(json['battery_power']);
+
+    final battV = (rawBattV ?? 0.0).clamp(0.0, double.infinity);
+    final battVValid = rawBattV != null && battV > 0.5 && battV <= 32.0;
+
+    // Legacy firmware mirrors solar_current into battery_current without a shunt.
+    // Only trust battery_current as an actual battery shunt reading if firmware
+    // explicitly declares `battery_current_measured == true` or `has_battery_shunt == true`.
+    final shuntDeclared =
+        json['battery_current_measured'] == true ||
+        json['has_battery_shunt'] == true;
+    final battI = (rawBattI ?? 0.0);
+    final battP =
+        (rawBattP ??
+                (rawBattV != null && rawBattI != null
+                    ? battV * battI.abs()
+                    : 0.0))
+            .abs();
+
+    final rawGridV = _toDouble(json['grid_voltage']);
+    final rawGridI = _toDouble(json['grid_current']);
+    final rawGridP = _toDouble(json['grid_power']);
+    final rawGridF = _toDouble(json['grid_frequency']);
+    final rawPf = _toDouble(json['grid_power_factor']);
+
+    final gridFlag = json['grid_available'];
+    final gridV = (rawGridV ?? 0.0).clamp(0.0, double.infinity);
+    final hasGridVoltage = gridFlag != false && gridV > 5.0;
+    final gridI = hasGridVoltage ? (rawGridI ?? 0.0).abs() : 0.0;
+    final pfValid = rawPf != null && rawPf >= 0.05 && rawPf <= 1.05;
+    final apparentVa = hasGridVoltage && rawGridI != null ? gridV * gridI : 0.0;
+
+    // Primary AC active power: measured PZEM W.
+    // Fallback: W = V * I * PF only when PF is valid (never assume PF = 1.0).
+    double activeW = 0.0;
+    var activeMeasured = false;
+    var activeCalculated = false;
+    if (hasGridVoltage) {
+      if (rawGridP != null) {
+        activeW = rawGridP.abs();
+        activeMeasured = true;
+      } else if (rawGridI != null && pfValid) {
+        activeW = (gridV * gridI * rawPf.clamp(0.0, 1.0)).abs();
+        activeCalculated = true;
+      }
+    }
+
+    final gridF = hasGridVoltage
+        ? (rawGridF ?? 0.0).clamp(0.0, double.infinity)
+        : 0.0;
+
+    final resolvedTransport =
+        transport ?? (json['_transport'] as String?) ?? 'unknown';
+
+    return SolarTelemetry(
+      solarVoltage: solarV,
+      solarCurrent: solarI,
+      solarPower: solarP,
+      batteryVoltage: battV,
+      batteryCurrent: shuntDeclared ? battI : battI.abs(),
+      batteryPower: battP,
+      gridVoltage: hasGridVoltage ? gridV : 0.0,
+      gridCurrent: gridI,
+      gridPower: activeW,
+      gridFrequency: gridF,
+      gridApparentPowerVa: apparentVa,
+      solarValid: rawSolarV != null && (rawSolarP != null || rawSolarI != null),
+      batteryCurrentValid:
+          shuntDeclared && (rawBattI != null || rawBattP != null),
+      batteryVoltageValid: battVValid,
+      hasBatteryCurrentSensor: shuntDeclared,
+      gridValid: rawGridV != null || rawGridP != null || gridFlag is bool,
+      gridActivePowerMeasured: activeMeasured,
+      gridActivePowerCalculated: activeCalculated,
+      gridPowerFactorValid: pfValid,
+      gridAvailable: hasGridVoltage,
+      autoMode: json['auto_mode'] is bool ? json['auto_mode'] as bool : null,
+      autoReady: json['auto_ready'] is bool ? json['auto_ready'] as bool : null,
+      relayStatus: json['relay_status'] is bool
+          ? json['relay_status'] as bool
+          : null,
+      gridEnergy: _toDouble(json['grid_energy']),
+      gridPowerFactor: pfValid ? rawPf.clamp(0.0, 1.0) : rawPf,
+      wifiRssi: _toInt(json['wifi_rssi']) ?? 0,
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'].toString())
+          : null,
+      systemStatus: json['system_status'] as String?,
+      uptimeSeconds: _toInt(json['uptime_s'] ?? json['uptime_seconds']),
+      freeHeapBytes: _toInt(json['free_heap'] ?? json['free_heap_bytes']),
+      firmwareVersion: json['firmware_version'] as String?,
+      batteryTemperatureC: _toDouble(
+        json['battery_temp_c'] ?? json['temperature_c'],
+      ),
+      controlRevision: json['control_revision']?.toString(),
+      ackRevision: json['ack_revision']?.toString(),
+      ackStatus: json['ack_status'] as String?,
+      sourceTransport: resolvedTransport,
+      packetSequence: _toInt(json['seq'] ?? json['packet_seq']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'solar_voltage': solarVoltage,
+    'solar_current': solarCurrent,
+    'solar_power': solarPower,
+    'battery_voltage': batteryVoltage,
+    'battery_current': batteryCurrent,
+    'battery_power': batteryPower,
+    if (hasBatteryCurrentSensor) 'battery_current_measured': true,
+    'grid_voltage': gridVoltage,
+    'grid_current': gridCurrent,
+    'grid_power': gridPower,
+    'grid_frequency': gridFrequency,
+    'grid_available': gridAvailable,
+    if (relayStatus != null) 'relay_status': relayStatus,
+    if (autoMode != null) 'auto_mode': autoMode,
+    if (autoReady != null) 'auto_ready': autoReady,
+    if (gridEnergy != null) 'grid_energy': gridEnergy,
+    if (gridPowerFactor != null) 'grid_power_factor': gridPowerFactor,
+    'wifi_rssi': wifiRssi,
+    if (createdAt != null) 'created_at': createdAt!.toUtc().toIso8601String(),
+    if (systemStatus != null) 'system_status': systemStatus,
+    if (uptimeSeconds != null) 'uptime_s': uptimeSeconds,
+    if (freeHeapBytes != null) 'free_heap': freeHeapBytes,
+    if (firmwareVersion != null) 'firmware_version': firmwareVersion,
+    if (batteryTemperatureC != null) 'battery_temp_c': batteryTemperatureC,
+    if (controlRevision != null) 'control_revision': controlRevision,
+    if (ackRevision != null) 'ack_revision': ackRevision,
+    if (ackStatus != null) 'ack_status': ackStatus,
+  };
+
+  /// Default AC voltage cutoff separating Inverter (~220V) from KSEB Grid (>=230V).
+  static const double defaultKsebVoltageThreshold = 230.0;
+
+  /// Solar voltage below 10V is night/noise — display as zero.
+  static const double solarDisplayThreshold = 10.0;
+
+  /// Classifies the inverter-output PZEM-004T AC reading as Off, Inverter, or KSEB Grid.
+  AcSourceMode acSourceMode([
+    double ksebThreshold = defaultKsebVoltageThreshold,
+  ]) {
+    if (!gridAvailable || gridVoltage <= 5.0) return AcSourceMode.off;
+    return gridVoltage < ksebThreshold
+        ? AcSourceMode.inverter
+        : AcSourceMode.ksebGrid;
+  }
+
+  bool isKsebGrid([double ksebThreshold = defaultKsebVoltageThreshold]) =>
+      acSourceMode(ksebThreshold) == AcSourceMode.ksebGrid;
+
+  bool isInverterAc([double ksebThreshold = defaultKsebVoltageThreshold]) =>
+      acSourceMode(ksebThreshold) == AcSourceMode.inverter;
+
+  double ksebGridPower([double ksebThreshold = defaultKsebVoltageThreshold]) =>
+      isKsebGrid(ksebThreshold) ? gridPower : 0.0;
+
+  double inverterAcPower([
+    double ksebThreshold = defaultKsebVoltageThreshold,
+  ]) => isInverterAc(ksebThreshold) ? gridPower : 0.0;
+
+  /// True when AC active power (W) is valid (either measured or V*I*PF calculated).
+  bool get hasValidAcActivePower =>
+      !gridAvailable || gridActivePowerMeasured || gridActivePowerCalculated;
+
+  /// Display-filtered solar voltage (0 when raw < 10V).
+  double get displaySolarVoltage =>
+      solarVoltage < solarDisplayThreshold ? 0.0 : solarVoltage;
+
+  /// Display-filtered solar current (0 when raw voltage < 10V).
+  double get displaySolarCurrent =>
+      solarVoltage < solarDisplayThreshold ? 0.0 : solarCurrent;
+
+  /// Display-filtered solar power (0 when raw voltage < 10V).
+  double get displaySolarPower =>
+      solarVoltage < solarDisplayThreshold ? 0.0 : solarPower;
+
+  /// Whether at least one meaningful telemetry packet has been populated.
+  bool get hasAnyReading =>
+      createdAt != null ||
+      batteryVoltageValid ||
+      solarVoltage > 0 ||
+      gridVoltage > 0;
+
+  /// Transport-aware freshness evaluation. Cached readings are never `live`.
+  FreshnessStatus freshnessFor({
+    Duration liveWindow = const Duration(seconds: 20),
+    Duration delayedWindow = const Duration(seconds: 45),
+    Duration staleWindow = const Duration(minutes: 5),
+    DateTime? now,
+  }) {
+    if (createdAt == null) return FreshnessStatus.unavailable;
+    final refNow = (now ?? DateTime.now()).toUtc();
+    final ageSec = refNow.difference(createdAt!.toUtc()).inSeconds;
+    if (ageSec < -30) return FreshnessStatus.stale;
+    if (sourceTransport == 'cache') {
+      return ageSec <= staleWindow.inSeconds
+          ? FreshnessStatus.stale
+          : FreshnessStatus.offline;
+    }
+    if (ageSec <= liveWindow.inSeconds) return FreshnessStatus.live;
+    if (ageSec <= delayedWindow.inSeconds) return FreshnessStatus.delayed;
+    if (ageSec <= staleWindow.inSeconds) return FreshnessStatus.stale;
+    return FreshnessStatus.offline;
+  }
+
+  /// Check if this reading is fresh (`live` or `delayed`, within 45 seconds).
+  bool get isFresh {
+    if (sourceTransport == 'cache') return false;
+    final status = freshnessFor();
+    return status == FreshnessStatus.live || status == FreshnessStatus.delayed;
+  }
+
+  SolarTelemetry copyWith({
+    double? solarVoltage,
+    double? solarCurrent,
+    double? solarPower,
+    double? batteryVoltage,
+    double? batteryCurrent,
+    double? batteryPower,
+    double? gridVoltage,
+    double? gridCurrent,
+    double? gridPower,
+    double? gridFrequency,
+    double? gridApparentPowerVa,
+    bool? solarValid,
+    bool? batteryCurrentValid,
+    bool? batteryVoltageValid,
+    bool? hasBatteryCurrentSensor,
+    bool? gridValid,
+    bool? gridActivePowerMeasured,
+    bool? gridActivePowerCalculated,
+    bool? gridPowerFactorValid,
+    bool? gridAvailable,
+    bool? relayStatus,
+    bool? autoMode,
+    bool? autoReady,
+    double? gridEnergy,
+    double? gridPowerFactor,
+    int? wifiRssi,
+    DateTime? createdAt,
+    String? systemStatus,
+    int? uptimeSeconds,
+    int? freeHeapBytes,
+    String? firmwareVersion,
+    double? batteryTemperatureC,
+    String? controlRevision,
+    String? ackRevision,
+    String? ackStatus,
+    String? sourceTransport,
+    int? packetSequence,
+  }) {
+    return SolarTelemetry(
+      solarVoltage: solarVoltage ?? this.solarVoltage,
+      solarCurrent: solarCurrent ?? this.solarCurrent,
+      solarPower: solarPower ?? this.solarPower,
+      batteryVoltage: batteryVoltage ?? this.batteryVoltage,
+      batteryCurrent: batteryCurrent ?? this.batteryCurrent,
+      batteryPower: batteryPower ?? this.batteryPower,
+      gridVoltage: gridVoltage ?? this.gridVoltage,
+      gridCurrent: gridCurrent ?? this.gridCurrent,
+      gridPower: gridPower ?? this.gridPower,
+      gridFrequency: gridFrequency ?? this.gridFrequency,
+      gridApparentPowerVa: gridApparentPowerVa ?? this.gridApparentPowerVa,
+      solarValid: solarValid ?? this.solarValid,
+      batteryCurrentValid: batteryCurrentValid ?? this.batteryCurrentValid,
+      batteryVoltageValid: batteryVoltageValid ?? this.batteryVoltageValid,
+      hasBatteryCurrentSensor:
+          hasBatteryCurrentSensor ?? this.hasBatteryCurrentSensor,
+      gridValid: gridValid ?? this.gridValid,
+      gridActivePowerMeasured:
+          gridActivePowerMeasured ?? this.gridActivePowerMeasured,
+      gridActivePowerCalculated:
+          gridActivePowerCalculated ?? this.gridActivePowerCalculated,
+      gridPowerFactorValid: gridPowerFactorValid ?? this.gridPowerFactorValid,
+      gridAvailable: gridAvailable ?? this.gridAvailable,
+      relayStatus: relayStatus ?? this.relayStatus,
+      autoMode: autoMode ?? this.autoMode,
+      autoReady: autoReady ?? this.autoReady,
+      gridEnergy: gridEnergy ?? this.gridEnergy,
+      gridPowerFactor: gridPowerFactor ?? this.gridPowerFactor,
+      wifiRssi: wifiRssi ?? this.wifiRssi,
+      createdAt: createdAt ?? this.createdAt,
+      systemStatus: systemStatus ?? this.systemStatus,
+      uptimeSeconds: uptimeSeconds ?? this.uptimeSeconds,
+      freeHeapBytes: freeHeapBytes ?? this.freeHeapBytes,
+      firmwareVersion: firmwareVersion ?? this.firmwareVersion,
+      batteryTemperatureC: batteryTemperatureC ?? this.batteryTemperatureC,
+      controlRevision: controlRevision ?? this.controlRevision,
+      ackRevision: ackRevision ?? this.ackRevision,
+      ackStatus: ackStatus ?? this.ackStatus,
+      sourceTransport: sourceTransport ?? this.sourceTransport,
+      packetSequence: packetSequence ?? this.packetSequence,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SolarTelemetry &&
+          runtimeType == other.runtimeType &&
+          solarVoltage == other.solarVoltage &&
+          solarCurrent == other.solarCurrent &&
+          solarPower == other.solarPower &&
+          batteryVoltage == other.batteryVoltage &&
+          batteryCurrent == other.batteryCurrent &&
+          batteryPower == other.batteryPower &&
+          gridVoltage == other.gridVoltage &&
+          gridCurrent == other.gridCurrent &&
+          gridPower == other.gridPower &&
+          gridFrequency == other.gridFrequency &&
+          wifiRssi == other.wifiRssi &&
+          createdAt == other.createdAt &&
+          solarValid == other.solarValid &&
+          gridValid == other.gridValid &&
+          gridAvailable == other.gridAvailable &&
+          batteryCurrentValid == other.batteryCurrentValid &&
+          batteryVoltageValid == other.batteryVoltageValid &&
+          relayStatus == other.relayStatus &&
+          autoMode == other.autoMode &&
+          autoReady == other.autoReady &&
+          gridEnergy == other.gridEnergy &&
+          gridPowerFactor == other.gridPowerFactor &&
+          sourceTransport == other.sourceTransport;
+
+  @override
+  int get hashCode => Object.hashAll([
+    solarVoltage,
+    solarCurrent,
+    solarPower,
+    batteryVoltage,
+    batteryCurrent,
+    batteryPower,
+    gridVoltage,
+    gridCurrent,
+    gridPower,
+    gridFrequency,
+    wifiRssi,
+    createdAt,
+    solarValid,
+    gridValid,
+    gridAvailable,
+    batteryCurrentValid,
+    batteryVoltageValid,
+    relayStatus,
+    autoMode,
+    autoReady,
+    gridEnergy,
+    gridPowerFactor,
+    sourceTransport,
+  ]);
+
+  @override
+  String toString() =>
+      'SolarTelemetry(solar=${solarPower.toStringAsFixed(1)}W, '
+      'batt=${batteryVoltage.toStringAsFixed(2)}V, '
+      'grid=${gridPower.toStringAsFixed(1)}W@${gridVoltage.toStringAsFixed(0)}V, '
+      'transport=$sourceTransport)';
+}
+
+/// Connection status enum for database / socket state
+enum ConnectionStatus { disconnected, connecting, connected }
+
+extension ConnectionStatusX on ConnectionStatus {
+  String get label {
+    switch (this) {
+      case ConnectionStatus.disconnected:
+        return 'Disconnected';
+      case ConnectionStatus.connecting:
+        return 'Connecting...';
+      case ConnectionStatus.connected:
+        return 'Connected';
+    }
+  }
+
+  bool get isConnected => this == ConnectionStatus.connected;
+}
+
+/// Relay command lifecycle (Phase 3.10).
+enum RelayCommandPhase {
+  idle,
+  requested,
+  pending,
+  acknowledged,
+  applied,
+  failed,
+  timedOut,
+}
+
+class RelayCommandState {
+  final String? commandId;
+  final int? targetCmd; // 0=Off, 1=On, 2=Auto
+  final RelayCommandPhase phase;
+  final String? transport; // 'cloud' | 'ble'
+  final String? message;
+  final DateTime? updatedAt;
+
+  const RelayCommandState({
+    this.commandId,
+    this.targetCmd,
+    this.phase = RelayCommandPhase.idle,
+    this.transport,
+    this.message,
+    this.updatedAt,
+  });
+
+  bool get isInFlight =>
+      phase == RelayCommandPhase.requested ||
+      phase == RelayCommandPhase.pending ||
+      phase == RelayCommandPhase.acknowledged;
+}
+
+/// Relay command payload for controlling the grid relay
+class RelayCommand {
+  final String command;
+  final bool state;
+
+  const RelayCommand({required this.command, required this.state});
+
+  Map<String, dynamic> toJson() => {'command': command, 'state': state};
+}
+
+/// Device configuration model matching device_config table
+class DeviceConfig {
+  final String deviceId;
+  final String description;
+  final double solarVoltageMultiplier;
+  final double batteryVoltageMultiplier;
+  final double currentSensorOffset;
+  final double currentSensorDivisor;
+  final bool gridRelayActive;
+  final String? controlMode;
+  final String? controlRevision;
+
+  const DeviceConfig({
+    required this.deviceId,
+    required this.description,
+    this.solarVoltageMultiplier = 16.0,
+    this.batteryVoltageMultiplier = 6.6,
+    this.currentSensorOffset = 1.65,
+    this.currentSensorDivisor = 0.040,
+    this.gridRelayActive = false,
+    this.controlMode,
+    this.controlRevision,
+  });
+
+  factory DeviceConfig.fromJson(Map<String, dynamic> json) {
+    return DeviceConfig(
+      deviceId: json['device_id'] as String? ?? 'UNKNOWN',
+      description: json['description'] as String? ?? '',
+      solarVoltageMultiplier:
+          (json['solar_voltage_multiplier'] as num?)?.toDouble() ?? 16.0,
+      batteryVoltageMultiplier:
+          (json['battery_voltage_multiplier'] as num?)?.toDouble() ?? 6.6,
+      currentSensorOffset:
+          (json['current_sensor_offset'] as num?)?.toDouble() ?? 1.65,
+      currentSensorDivisor:
+          (json['current_sensor_divisor'] as num?)?.toDouble() ?? 0.040,
+      gridRelayActive: json['grid_relay_active'] as bool? ?? false,
+      controlMode: json['control_mode'] as String?,
+      controlRevision: json['control_revision']?.toString(),
+    );
+  }
+}
+
+// ─── Battery & Array Configuration ──────────────────────────────
+
+/// Configurable battery & PV array specification.
+class BatteryConfig {
+  final double solarMaxVoltage;
+  final double ratedSolarWp;
+  final double solarVmp;
+  final double solarImp;
+  final double capacityAh;
+  final BatteryChemistry chemistry;
+  final double peukertExponent;
+  final double inverterEfficiency;
+  final double safeReserveSoc; // 0.30..0.80 (default 0.50 for lead-acid)
+  final int maxIntegrationGapSeconds;
+  final double panelTiltEfficiency; // 0.50..1.05
+
+  const BatteryConfig({
+    this.solarMaxVoltage = 45.0,
+    this.ratedSolarWp = 360.0,
+    this.solarVmp = 40.0,
+    this.solarImp = 9.0,
+    this.capacityAh = 100.0,
+    this.chemistry = BatteryChemistry.leadAcidFlooded,
+    this.peukertExponent = 1.18,
+    this.inverterEfficiency = 0.85,
+    this.safeReserveSoc = 0.50,
+    this.maxIntegrationGapSeconds = 30,
+    this.panelTiltEfficiency = 0.90,
+  });
+
+  double get minVoltage => chemistry.minVoltage;
+  double get maxVoltage => chemistry.maxChargeVoltage;
+  double get criticalVoltage => chemistry.criticalVoltage;
+  double get lowVoltage => chemistry.lowVoltage;
+  String get displayLabel =>
+      '${capacityAh.toStringAsFixed(0)}Ah ${chemistry.label}';
+
+  /// Lookup-table resting SoC calculation (replaces naive linear scaling).
+  /// Note: For live display with charge/load compensation & smoothing, use
+  /// [BatteryEstimator.estimate] from `battery_estimator.dart`.
+  double calculateSoC(double voltage) {
+    if (voltage <= minVoltage) return 0.0;
+    if (voltage >= chemistry.fullRestVoltage) return 1.0;
+
+    final table = _restingTable(chemistry);
+    for (var i = 0; i < table.length - 1; i++) {
+      final (vHigh, socHigh) = table[i];
+      final (vLow, socLow) = table[i + 1];
+      if (voltage >= vLow && voltage <= vHigh) {
+        final t = (voltage - vLow) / (vHigh - vLow);
+        return (socLow + t * (socHigh - socLow)).clamp(0.0, 1.0);
+      }
+    }
+    return 0.0;
+  }
+
+  static List<(double, double)> _restingTable(BatteryChemistry chem) {
+    switch (chem) {
+      case BatteryChemistry.leadAcidFlooded:
+        return const [
+          (12.70, 1.00),
+          (12.50, 0.90),
+          (12.42, 0.80),
+          (12.32, 0.70),
+          (12.20, 0.60),
+          (12.06, 0.50),
+          (11.90, 0.40),
+          (11.75, 0.30),
+          (11.58, 0.20),
+          (11.31, 0.10),
+          (10.50, 0.00),
+        ];
+      case BatteryChemistry.leadAcidAgm:
+        return const [
+          (12.85, 1.00),
+          (12.70, 0.90),
+          (12.56, 0.80),
+          (12.44, 0.70),
+          (12.30, 0.60),
+          (12.15, 0.50),
+          (11.98, 0.40),
+          (11.82, 0.30),
+          (11.65, 0.20),
+          (11.40, 0.10),
+          (10.50, 0.00),
+        ];
+      case BatteryChemistry.leadAcidGel:
+        return const [
+          (12.80, 1.00),
+          (12.64, 0.90),
+          (12.50, 0.80),
+          (12.38, 0.70),
+          (12.25, 0.60),
+          (12.10, 0.50),
+          (11.95, 0.40),
+          (11.80, 0.30),
+          (11.62, 0.20),
+          (11.35, 0.10),
+          (10.50, 0.00),
+        ];
+      case BatteryChemistry.lifepo4:
+        return const [
+          (13.45, 1.00),
+          (13.34, 0.90),
+          (13.28, 0.80),
+          (13.22, 0.70),
+          (13.16, 0.60),
+          (13.10, 0.50),
+          (13.02, 0.40),
+          (12.90, 0.30),
+          (12.72, 0.20),
+          (12.40, 0.10),
+          (10.80, 0.00),
+        ];
+    }
+  }
+
+  BatteryConfig copyWith({
+    double? solarMaxVoltage,
+    double? ratedSolarWp,
+    double? solarVmp,
+    double? solarImp,
+    double? capacityAh,
+    BatteryChemistry? chemistry,
+    double? peukertExponent,
+    double? inverterEfficiency,
+    double? safeReserveSoc,
+    int? maxIntegrationGapSeconds,
+    double? panelTiltEfficiency,
+  }) {
+    return BatteryConfig(
+      solarMaxVoltage: solarMaxVoltage ?? this.solarMaxVoltage,
+      ratedSolarWp: ratedSolarWp ?? this.ratedSolarWp,
+      solarVmp: solarVmp ?? this.solarVmp,
+      solarImp: solarImp ?? this.solarImp,
+      capacityAh: capacityAh ?? this.capacityAh,
+      chemistry: chemistry ?? this.chemistry,
+      peukertExponent: peukertExponent ?? this.peukertExponent,
+      inverterEfficiency: inverterEfficiency ?? this.inverterEfficiency,
+      safeReserveSoc: safeReserveSoc ?? this.safeReserveSoc,
+      maxIntegrationGapSeconds:
+          maxIntegrationGapSeconds ?? this.maxIntegrationGapSeconds,
+      panelTiltEfficiency: panelTiltEfficiency ?? this.panelTiltEfficiency,
+    );
+  }
+}

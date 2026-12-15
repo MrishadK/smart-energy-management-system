@@ -4,8 +4,26 @@
 *.log
 *.pyc
 *.swp
+.DS_Store
+.atom/
+.build/
 .buildlog/
 .history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IDE & Editor
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Local Archives & Scratch Clutter
+lib.zip
+flutter_*.png
+.github/modernize/
 
 # Flutter repo-specific
 /bin/cache/
@@ -39,7 +57,7 @@ analysis_benchmark.json
 .pub-preload-cache/
 .pub/
 build/
-flutter_*.png
+/build/
 linked_*.ds
 unlinked.ds
 unlinked_spec.ds
@@ -52,14 +70,22 @@ unlinked_spec.ds
 
 # Android related
 **/android/**/gradle-wrapper.jar
+**/android/.gradle/
 .gradle/
+**/android/build/
+**/.kotlin/
 **/android/captures/
 **/android/gradlew
 **/android/gradlew.bat
 **/android/local.properties
 **/android/**/GeneratedPluginRegistrant.java
 **/android/key.properties
+**/android/.cxx/
+/android/app/debug
+/android/app/profile
+/android/app/release
 *.jks
+*.keystore
 
 # iOS/XCode related
 **/ios/**/*.mode1v3
@@ -111,8 +137,9 @@ unlinked_spec.ds
 # Coverage
 coverage/
 
-# Symbols
+# Symbolication & Obfuscation
 app.*.symbols
+app.*.map.json
 
 # Exceptions to above rules.
 !**/ios/**/default.mode1v3
