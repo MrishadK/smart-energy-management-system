@@ -7,9 +7,21 @@ const _kOnboarded = 'onboarding_complete';
 
 /// Product categories
 enum ProductCategory {
-  monitoringIot('Monitoring / IoT', 'Real-time energy monitoring and IoT telemetry', true),
-  chargeControllers('Charge Controllers', 'MPPT & PWM solar charge controllers', false),
-  solarInverters('Solar Inverters', 'Off-grid and hybrid solar inverters', false);
+  monitoringIot(
+    'Monitoring / IoT',
+    'Real-time energy monitoring and IoT telemetry',
+    true,
+  ),
+  chargeControllers(
+    'Charge Controllers',
+    'MPPT & PWM solar charge controllers',
+    false,
+  ),
+  solarInverters(
+    'Solar Inverters',
+    'Off-grid and hybrid solar inverters',
+    false,
+  );
 
   final String displayName;
   final String description;
@@ -102,5 +114,5 @@ class OnboardingNotifier extends Notifier<OnboardingState> {
 
 final onboardingProvider =
     NotifierProvider<OnboardingNotifier, OnboardingState>(() {
-  return OnboardingNotifier();
-});
+      return OnboardingNotifier();
+    });

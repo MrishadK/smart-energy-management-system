@@ -1,5 +1,8 @@
 // Domain models for Keravolt solar, battery, and AC telemetry.
 
+import 'measurement_quality.dart';
+import 'v6_diagnostics.dart';
+
 enum BatteryTrend { charging, discharging, standby }
 
 /// Detailed battery power-flow classification (Phase 3.6).
@@ -14,6 +17,18 @@ enum BatteryFlowState {
 
 /// Classifies the PZEM-004T AC output reading into Off, Inverter, or KSEB Grid.
 enum AcSourceMode { off, inverter, ksebGrid }
+
+/// Honest software-inferred AC source label (never claims physical sensor confirmation unless confirmed).
+enum AcSourceAssessment {
+  ksebLikely('KSEB likely'),
+  inverterLikely('Inverter likely'),
+  reEvaluating('Re-evaluating'),
+  unknown('Unknown'),
+  off('AC Off');
+
+  final String label;
+  const AcSourceAssessment(this.label);
+}
 
 /// Transport-aware freshness state (Phase 3.11).
 enum FreshnessStatus { live, delayed, stale, offline, unavailable }
@@ -111,6 +126,8 @@ class SolarTelemetry {
   final double gridApparentPowerVa;
 
   final bool? solarValid;
+  final bool? solarVoltageValid;
+  final bool? solarCurrentValid;
   final bool? batteryCurrentValid;
   final bool? gridValid;
   final bool batteryVoltageValid;
@@ -138,6 +155,8 @@ class SolarTelemetry {
   final String? ackStatus;
   final String sourceTransport;
   final int? packetSequence;
+  final String? confirmedAcSource;
+  final Map<String, dynamic>? diagnostics;
 
   const SolarTelemetry({
     this.solarVoltage = 0.0,
@@ -152,6 +171,8 @@ class SolarTelemetry {
     this.gridFrequency = 0.0,
     this.gridApparentPowerVa = 0.0,
     this.solarValid,
+    this.solarVoltageValid,
+    this.solarCurrentValid,
     this.batteryCurrentValid,
     this.gridValid,
     this.batteryVoltageValid = false,
@@ -177,12 +198,52 @@ class SolarTelemetry {
     this.ackStatus,
     this.sourceTransport = 'unknown',
     this.packetSequence,
+    this.confirmedAcSource,
+    this.diagnostics,
   });
 
   factory SolarTelemetry.fromJson(
     Map<String, dynamic> json, {
     String? transport,
   }) {
+    final rawDiag = json['diagnostics'];
+    final diag = rawDiag is Map
+        ? Map<String, dynamic>.from(rawDiag)
+        : <String, dynamic>{};
+    // Merge optional top-level diagnostic fields delivered over compact transports (e.g., BLE)
+    const promotedKeys = [
+      'chip_temperature_c',
+      'chip_temp_c',
+      'chip_temperature_peak_c',
+      'chip_temperature_estimated',
+      'min_free_heap',
+      'largest_free_block',
+      'cpu_mhz',
+      'reset_reason',
+      'boot_count',
+      'boot_id',
+      'wifi_ssid',
+      'wifi_profile',
+      'wifi_channel',
+      'mqtt_enabled',
+      'ac_source',
+      'ac_source_confirmed',
+      'ac_source_reason',
+      'ota_free_space_bytes',
+    ];
+    for (final k in promotedKeys) {
+      if (!diag.containsKey(k) && json[k] != null) {
+        diag[k] = json[k];
+      }
+    }
+    if (!diag.containsKey('chip_temperature_c') &&
+        diag['chip_temp_c'] != null) {
+      diag['chip_temperature_c'] = diag['chip_temp_c'];
+    }
+    final acSource = diag['ac_source'] ?? json['ac_source'];
+    final acConfirmed =
+        (diag['ac_source_confirmed'] ?? json['ac_source_confirmed']) == true;
+
     final rawSolarV = _toDouble(json['solar_voltage']);
     final rawSolarI = _toDouble(json['solar_current']);
     final rawSolarP = _toDouble(json['solar_power']);
@@ -264,12 +325,29 @@ class SolarTelemetry {
       gridPower: activeW,
       gridFrequency: gridF,
       gridApparentPowerVa: apparentVa,
-      solarValid: rawSolarV != null && (rawSolarP != null || rawSolarI != null),
+      solarValid:
+          (diag['solar_sensor_valid'] is bool ||
+              diag['current_sensor_valid'] is bool)
+          ? ((diag['solar_sensor_valid'] != false && rawSolarV != null) ||
+                (diag['current_sensor_valid'] != false && rawSolarP != null))
+          : (rawSolarV != null || rawSolarP != null),
+      solarVoltageValid: diag['solar_sensor_valid'] is bool
+          ? (diag['solar_sensor_valid'] == true && rawSolarV != null)
+          : (rawSolarV != null),
+      solarCurrentValid: diag['current_sensor_valid'] is bool
+          ? (diag['current_sensor_valid'] == true &&
+                (rawSolarI != null || rawSolarP != null))
+          : (rawSolarI != null || rawSolarP != null),
       batteryCurrentValid:
           shuntDeclared && (rawBattI != null || rawBattP != null),
-      batteryVoltageValid: battVValid,
+      batteryVoltageValid: diag['battery_sensor_valid'] is bool
+          ? (diag['battery_sensor_valid'] == true && battVValid)
+          : battVValid,
       hasBatteryCurrentSensor: shuntDeclared,
-      gridValid: rawGridV != null || rawGridP != null || gridFlag is bool,
+      gridValid: diag['pzem_sensor_valid'] is bool
+          ? (diag['pzem_sensor_valid'] == true &&
+                (rawGridV != null || rawGridP != null || gridFlag is bool))
+          : (rawGridV != null || rawGridP != null || gridFlag is bool),
       gridActivePowerMeasured: activeMeasured,
       gridActivePowerCalculated: activeCalculated,
       gridPowerFactorValid: pfValid,
@@ -296,7 +374,11 @@ class SolarTelemetry {
       ackRevision: json['ack_revision']?.toString(),
       ackStatus: json['ack_status'] as String?,
       sourceTransport: resolvedTransport,
-      packetSequence: _toInt(json['seq'] ?? json['packet_seq']),
+      packetSequence: _toInt(
+        json['seq'] ?? json['packet_seq'] ?? json['sequence'],
+      ),
+      confirmedAcSource: acConfirmed && acSource is String ? acSource : null,
+      diagnostics: diag.isEmpty ? null : diag,
     );
   }
 
@@ -328,7 +410,16 @@ class SolarTelemetry {
     if (controlRevision != null) 'control_revision': controlRevision,
     if (ackRevision != null) 'ack_revision': ackRevision,
     if (ackStatus != null) 'ack_status': ackStatus,
+    if (diagnostics != null) 'diagnostics': diagnostics,
+    if (confirmedAcSource != null) 'ac_source': confirmedAcSource,
+    if (confirmedAcSource != null) 'ac_source_confirmed': true,
   };
+
+  /// Whether solar voltage from the GPIO 35 divider is present in this packet.
+  bool get hasSolarVoltage => solarVoltageValid ?? (solarValid == true);
+
+  /// Whether solar current or power is present in this packet.
+  bool get hasSolarCurrent => solarCurrentValid ?? (solarValid == true);
 
   /// Default AC voltage cutoff separating Inverter (~220V) from KSEB Grid (>=230V).
   static const double defaultKsebVoltageThreshold = 230.0;
@@ -336,14 +427,131 @@ class SolarTelemetry {
   /// Solar voltage below 10V is night/noise — display as zero.
   static const double solarDisplayThreshold = 10.0;
 
+  /// Parsed typed V6.2 diagnostics (or null if diagnostics JSON absent).
+  V6Diagnostics? get v6Diagnostics =>
+      diagnostics == null ? null : V6Diagnostics.fromMap(diagnostics!);
+
+  /// True only if firmware explicitly flags hardware/confirmed AC source identity.
+  bool get isAcSourcePhysicallyConfirmed =>
+      confirmedAcSource != null && (v6Diagnostics?.acSourceConfirmed == true);
+
+  /// Software-inferred AC source classification with explicit uncertainty labels.
+  AcSourceAssessment assessAcSource([
+    double ksebThreshold = defaultKsebVoltageThreshold,
+  ]) {
+    if (!gridAvailable || gridVoltage <= 5.0) {
+      return AcSourceAssessment.off;
+    }
+    final rawSource = (confirmedAcSource ?? v6Diagnostics?.acSource ?? '')
+        .trim()
+        .toLowerCase();
+    if (rawSource.contains('re_evaluat') || rawSource.contains('reevaluat')) {
+      return AcSourceAssessment.reEvaluating;
+    }
+    if (rawSource == 'unknown' || rawSource == 'ambiguous') {
+      return AcSourceAssessment.unknown;
+    }
+    if (rawSource.contains('grid') || rawSource.contains('kseb')) {
+      return AcSourceAssessment.ksebLikely;
+    }
+    if (rawSource.contains('inverter')) {
+      return AcSourceAssessment.inverterLikely;
+    }
+    // Legacy V5 fallback: inferred strictly from voltage band, never confirmed.
+    return gridVoltage < ksebThreshold
+        ? AcSourceAssessment.inverterLikely
+        : AcSourceAssessment.ksebLikely;
+  }
+
   /// Classifies the inverter-output PZEM-004T AC reading as Off, Inverter, or KSEB Grid.
   AcSourceMode acSourceMode([
     double ksebThreshold = defaultKsebVoltageThreshold,
   ]) {
     if (!gridAvailable || gridVoltage <= 5.0) return AcSourceMode.off;
+    if (confirmedAcSource == 'grid_bypass' ||
+        confirmedAcSource == 'grid_likely') {
+      return AcSourceMode.ksebGrid;
+    }
+    if (confirmedAcSource == 'inverter_battery' ||
+        confirmedAcSource == 'inverter_likely') {
+      return AcSourceMode.inverter;
+    }
     return gridVoltage < ksebThreshold
         ? AcSourceMode.inverter
         : AcSourceMode.ksebGrid;
+  }
+
+  MeasurementQuality solarVoltageQuality({
+    bool isStale = false,
+    bool isDaylight = true,
+  }) {
+    if (isStale) return MeasurementQuality.stale;
+    if (!hasSolarVoltage) {
+      if (!isDaylight) return MeasurementQuality.genuineZero;
+      return MeasurementQuality.unavailable;
+    }
+    if (displaySolarVoltage <= 0.05) {
+      return isDaylight
+          ? MeasurementQuality.valid
+          : MeasurementQuality.genuineZero;
+    }
+    return MeasurementQuality.valid;
+  }
+
+  MeasurementQuality solarCurrentQuality({
+    bool isStale = false,
+    bool isDaylight = true,
+  }) {
+    if (isStale) return MeasurementQuality.stale;
+    final diag = v6Diagnostics;
+    if (diag?.currentAdcNoisy == true) return MeasurementQuality.noisy;
+    if (!hasSolarCurrent) {
+      if (!isDaylight &&
+          (diag?.currentFault == null ||
+              diag!.currentFault!.contains('below_adc'))) {
+        return MeasurementQuality.genuineZero;
+      }
+      return MeasurementQuality.unavailable;
+    }
+    if (displaySolarCurrent <= 0.02) {
+      return isDaylight
+          ? MeasurementQuality.valid
+          : MeasurementQuality.genuineZero;
+    }
+    return MeasurementQuality.valid;
+  }
+
+  MeasurementQuality solarPowerQuality({
+    bool isStale = false,
+    bool isDaylight = true,
+  }) {
+    if (isStale) return MeasurementQuality.stale;
+    final vq = solarVoltageQuality(isStale: isStale, isDaylight: isDaylight);
+    final iq = solarCurrentQuality(isStale: isStale, isDaylight: isDaylight);
+    if (iq == MeasurementQuality.unavailable ||
+        vq == MeasurementQuality.unavailable) {
+      return MeasurementQuality.unavailable;
+    }
+    if (iq == MeasurementQuality.noisy) return MeasurementQuality.noisy;
+    if (displaySolarPower <= 0.5 && !isDaylight) {
+      return MeasurementQuality.genuineZero;
+    }
+    return MeasurementQuality.valid;
+  }
+
+  MeasurementQuality batteryVoltageQuality({bool isStale = false}) {
+    if (isStale) return MeasurementQuality.stale;
+    if (!batteryVoltageValid) return MeasurementQuality.unavailable;
+    if (v6Diagnostics?.batteryAdcNoisy == true) return MeasurementQuality.noisy;
+    return MeasurementQuality.valid;
+  }
+
+  MeasurementQuality pzemQuality({bool isStale = false}) {
+    if (isStale) return MeasurementQuality.stale;
+    if (gridValid == false) return MeasurementQuality.unavailable;
+    if (!gridAvailable) return MeasurementQuality.genuineZero;
+    if (!hasValidAcActivePower) return MeasurementQuality.unavailable;
+    return MeasurementQuality.valid;
   }
 
   bool isKsebGrid([double ksebThreshold = defaultKsebVoltageThreshold]) =>
@@ -424,6 +632,8 @@ class SolarTelemetry {
     double? gridFrequency,
     double? gridApparentPowerVa,
     bool? solarValid,
+    bool? solarVoltageValid,
+    bool? solarCurrentValid,
     bool? batteryCurrentValid,
     bool? batteryVoltageValid,
     bool? hasBatteryCurrentSensor,
@@ -449,6 +659,8 @@ class SolarTelemetry {
     String? ackStatus,
     String? sourceTransport,
     int? packetSequence,
+    String? confirmedAcSource,
+    Map<String, dynamic>? diagnostics,
   }) {
     return SolarTelemetry(
       solarVoltage: solarVoltage ?? this.solarVoltage,
@@ -463,6 +675,8 @@ class SolarTelemetry {
       gridFrequency: gridFrequency ?? this.gridFrequency,
       gridApparentPowerVa: gridApparentPowerVa ?? this.gridApparentPowerVa,
       solarValid: solarValid ?? this.solarValid,
+      solarVoltageValid: solarVoltageValid ?? this.solarVoltageValid,
+      solarCurrentValid: solarCurrentValid ?? this.solarCurrentValid,
       batteryCurrentValid: batteryCurrentValid ?? this.batteryCurrentValid,
       batteryVoltageValid: batteryVoltageValid ?? this.batteryVoltageValid,
       hasBatteryCurrentSensor:
@@ -491,6 +705,8 @@ class SolarTelemetry {
       ackStatus: ackStatus ?? this.ackStatus,
       sourceTransport: sourceTransport ?? this.sourceTransport,
       packetSequence: packetSequence ?? this.packetSequence,
+      confirmedAcSource: confirmedAcSource ?? this.confirmedAcSource,
+      diagnostics: diagnostics ?? this.diagnostics,
     );
   }
 
@@ -512,6 +728,8 @@ class SolarTelemetry {
           wifiRssi == other.wifiRssi &&
           createdAt == other.createdAt &&
           solarValid == other.solarValid &&
+          solarVoltageValid == other.solarVoltageValid &&
+          solarCurrentValid == other.solarCurrentValid &&
           gridValid == other.gridValid &&
           gridAvailable == other.gridAvailable &&
           batteryCurrentValid == other.batteryCurrentValid &&
@@ -521,7 +739,8 @@ class SolarTelemetry {
           autoReady == other.autoReady &&
           gridEnergy == other.gridEnergy &&
           gridPowerFactor == other.gridPowerFactor &&
-          sourceTransport == other.sourceTransport;
+          sourceTransport == other.sourceTransport &&
+          confirmedAcSource == other.confirmedAcSource;
 
   @override
   int get hashCode => Object.hashAll([
@@ -538,6 +757,8 @@ class SolarTelemetry {
     wifiRssi,
     createdAt,
     solarValid,
+    solarVoltageValid,
+    solarCurrentValid,
     gridValid,
     gridAvailable,
     batteryCurrentValid,
@@ -548,6 +769,7 @@ class SolarTelemetry {
     gridEnergy,
     gridPowerFactor,
     sourceTransport,
+    confirmedAcSource,
   ]);
 
   @override
@@ -604,10 +826,7 @@ class RelayCommandState {
     this.updatedAt,
   });
 
-  bool get isInFlight =>
-      phase == RelayCommandPhase.requested ||
-      phase == RelayCommandPhase.pending ||
-      phase == RelayCommandPhase.acknowledged;
+  bool get isInFlight => phase == RelayCommandPhase.requested;
 }
 
 /// Relay command payload for controlling the grid relay

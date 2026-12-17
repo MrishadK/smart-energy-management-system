@@ -27,8 +27,11 @@ class KeravoltApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeProvider);
-    final isSystemDark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
-    AppColors.isDark = themeMode == ThemeMode.dark || (themeMode == ThemeMode.system && isSystemDark);
+    final isSystemDark =
+        MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+    AppColors.isDark =
+        themeMode == ThemeMode.dark ||
+        (themeMode == ThemeMode.system && isSystemDark);
 
     // System UI style matches theme
     SystemChrome.setSystemUIOverlayStyle(

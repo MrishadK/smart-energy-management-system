@@ -12,6 +12,7 @@ import '../../../domain/models/solar_telemetry.dart';
 import '../../themes/app_theme.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/settings_scaffold.dart';
+import 'ble_firmware_screen.dart';
 
 /// Advanced, technical device settings gathered off the main hub:
 /// diagnostics, data refresh rate, sensor calibration and OTA firmware.
@@ -22,19 +23,44 @@ class DeviceToolsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return SettingsScaffold(
       title: 'Device Tools',
-      subtitle: 'Diagnostics and calibration · USB firmware updates',
-      children: const [
-        _DiagnosticsCard(),
-        SizedBox(height: 16),
-        _AcSourceThresholdCard(),
-        SizedBox(height: 16),
-        _IntegrationGapCard(),
-        SizedBox(height: 16),
-        _MqttCredentialsCard(),
-        SizedBox(height: 16),
-        _RefreshRateCard(),
-        SizedBox(height: 16),
-        _CalibrationCard(),
+      subtitle: 'Diagnostics, calibration and Bluetooth firmware updates',
+      children: [
+        FlatCard(
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            leading: Icon(Icons.system_update, color: AppColors.primary),
+            title: Text(
+              'Bluetooth firmware updater',
+              style: GoogleFonts.inter(
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            subtitle: Text(
+              'Install V6+ application binary and view device health',
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+            trailing: Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.textMuted,
+            ),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const BleFirmwareScreen()),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        const _DiagnosticsCard(),
+        const SizedBox(height: 16),
+        const _AcSourceThresholdCard(),
+        const SizedBox(height: 16),
+        const _IntegrationGapCard(),
+        const SizedBox(height: 16),
+        const _MqttCredentialsCard(),
+        const SizedBox(height: 16),
+        const _RefreshRateCard(),
+        const SizedBox(height: 16),
+        const _CalibrationCard(),
       ],
     );
   }
@@ -52,12 +78,15 @@ Widget _sectionHeader(IconData icon, String title) {
         child: Icon(icon, color: AppColors.primary, size: 16),
       ),
       const SizedBox(width: 10),
-      Text(title,
-          style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
-              letterSpacing: 0.5)),
+      Text(
+        title,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textPrimary,
+          letterSpacing: 0.5,
+        ),
+      ),
     ],
   );
 }
@@ -84,21 +113,21 @@ class _DiagnosticsCard extends ConsumerWidget {
               final signalQuality = rssi == 0
                   ? (isLive ? 'No Signal' : 'Module Standby')
                   : rssi > -50
-                      ? 'Excellent'
-                      : rssi > -60
-                          ? 'Good'
-                          : rssi > -70
-                              ? 'Fair'
-                              : rssi > -80
-                                  ? 'Weak'
-                                  : 'Very Weak';
+                  ? 'Excellent'
+                  : rssi > -60
+                  ? 'Good'
+                  : rssi > -70
+                  ? 'Fair'
+                  : rssi > -80
+                  ? 'Weak'
+                  : 'Very Weak';
               final signalColor = rssi == 0
                   ? (isLive ? AppColors.textMuted : AppColors.error)
                   : rssi > -60
-                      ? AppColors.success
-                      : rssi > -75
-                          ? AppColors.warning
-                          : AppColors.error;
+                  ? AppColors.success
+                  : rssi > -75
+                  ? AppColors.warning
+                  : AppColors.error;
 
               return Column(
                 children: [
@@ -121,10 +150,10 @@ class _DiagnosticsCard extends ConsumerWidget {
                             rssi == 0
                                 ? Icons.wifi_off_rounded
                                 : rssi < -80
-                                    ? Icons.wifi_1_bar_rounded
-                                    : rssi < -60
-                                        ? Icons.wifi_2_bar_rounded
-                                        : Icons.wifi_rounded,
+                                ? Icons.wifi_1_bar_rounded
+                                : rssi < -60
+                                ? Icons.wifi_2_bar_rounded
+                                : Icons.wifi_rounded,
                             color: signalColor,
                             size: 20,
                           ),
@@ -134,24 +163,33 @@ class _DiagnosticsCard extends ConsumerWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('WiFi Signal',
-                                  style: TextStyle(
-                                      color: AppColors.textPrimary,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600)),
-                              Text(signalQuality,
-                                  style: TextStyle(
-                                      color: signalColor,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500)),
+                              Text(
+                                'WiFi Signal',
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                signalQuality,
+                                style: TextStyle(
+                                  color: signalColor,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
                             ],
                           ),
                         ),
-                        Text(rssi == 0 ? '--' : '$rssi dBm',
-                            style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: signalColor,
-                                fontSize: 15)),
+                        Text(
+                          rssi == 0 ? '--' : '$rssi dBm',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: signalColor,
+                            fontSize: 15,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -166,8 +204,7 @@ class _DiagnosticsCard extends ConsumerWidget {
                             height: 4,
                             margin: const EdgeInsets.symmetric(horizontal: 2),
                             decoration: BoxDecoration(
-                              color:
-                                  isActive ? signalColor : AppColors.border,
+                              color: isActive ? signalColor : AppColors.border,
                               borderRadius: BorderRadius.circular(2),
                             ),
                           ),
@@ -179,10 +216,15 @@ class _DiagnosticsCard extends ConsumerWidget {
               );
             },
             loading: () => Center(
-                child: CircularProgressIndicator(
-                    color: AppColors.primary, strokeWidth: 2)),
-            error: (_, __) => Text('Unable to load diagnostics.',
-                style: TextStyle(color: AppColors.error)),
+              child: CircularProgressIndicator(
+                color: AppColors.primary,
+                strokeWidth: 2,
+              ),
+            ),
+            error: (_, __) => Text(
+              'Unable to load diagnostics.',
+              style: TextStyle(color: AppColors.error),
+            ),
           ),
         ],
       ),
@@ -224,7 +266,10 @@ class _AcSourceThresholdCard extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _sectionHeader(Icons.electrical_services_rounded, 'KSEB VS INVERTER CUTOFF'),
+          _sectionHeader(
+            Icons.electrical_services_rounded,
+            'KSEB VS INVERTER CUTOFF',
+          ),
           const SizedBox(height: 12),
           Text(
             'Your PZEM-004T sits on the inverter output. Readings below this voltage are classified as Inverter (Solar/Battery); readings at or above count as KSEB Grid.',
@@ -277,7 +322,10 @@ class _AcSourceThresholdCard extends ConsumerWidget {
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.primary.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(8),
@@ -473,7 +521,9 @@ class _MqttCredentialsCardState extends ConsumerState<_MqttCredentialsCard> {
     final pass = _passCtrl.text;
     if (host.isEmpty || user.isEmpty || pass.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter broker host, username, and password')),
+        const SnackBar(
+          content: Text('Enter broker host, username, and password'),
+        ),
       );
       return;
     }
@@ -546,7 +596,8 @@ class _MqttCredentialsCardState extends ConsumerState<_MqttCredentialsCard> {
                   ),
                 ),
                 Text(
-                  mqtt.credentialOrigin ?? (_hasSavedPass ? 'Saved locally' : 'None'),
+                  mqtt.credentialOrigin ??
+                      (_hasSavedPass ? 'Saved locally' : 'None'),
                   style: GoogleFonts.jetBrainsMono(
                     fontSize: 11,
                     color: AppColors.textMuted,
@@ -555,6 +606,16 @@ class _MqttCredentialsCardState extends ConsumerState<_MqttCredentialsCard> {
               ],
             ),
           ),
+          if (mqtt.lastError != null && !mqtt.isHealthy) ...[
+            const SizedBox(height: 8),
+            Text(
+              mqtt.lastError!,
+              style: GoogleFonts.inter(
+                fontSize: 11.5,
+                color: AppColors.warning,
+              ),
+            ),
+          ],
           if (!_loading) ...[
             const SizedBox(height: 12),
             TextField(
@@ -589,7 +650,9 @@ class _MqttCredentialsCardState extends ConsumerState<_MqttCredentialsCard> {
               controller: _passCtrl,
               obscureText: true,
               decoration: InputDecoration(
-                labelText: _hasSavedPass ? 'Password (saved — enter to replace)' : 'Password',
+                labelText: _hasSavedPass
+                    ? 'Password (saved — enter to replace)'
+                    : 'Password',
               ),
             ),
             const SizedBox(height: 10),
@@ -608,10 +671,7 @@ class _MqttCredentialsCardState extends ConsumerState<_MqttCredentialsCard> {
                 ),
                 if (_hasSavedPass) ...[
                   const SizedBox(width: 8),
-                  OutlinedButton(
-                    onPressed: _clear,
-                    child: const Text('Clear'),
-                  ),
+                  OutlinedButton(onPressed: _clear, child: const Text('Clear')),
                 ],
               ],
             ),
@@ -647,8 +707,10 @@ class _RefreshRateCard extends ConsumerWidget {
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
                 margin: const EdgeInsets.only(bottom: 8),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
                 decoration: BoxDecoration(
                   color: isSelected
                       ? AppColors.primary.withValues(alpha: 0.15)
@@ -666,26 +728,33 @@ class _RefreshRateCard extends ConsumerWidget {
                       rate == DataRefreshRate.live
                           ? Icons.speed_rounded
                           : rate == DataRefreshRate.standard
-                              ? Icons.sync_rounded
-                              : Icons.eco_rounded,
-                      color:
-                          isSelected ? AppColors.primary : AppColors.textMuted,
+                          ? Icons.sync_rounded
+                          : Icons.eco_rounded,
+                      color: isSelected
+                          ? AppColors.primary
+                          : AppColors.textMuted,
                       size: 20,
                     ),
                     const SizedBox(width: 12),
-                    Text(rate.label,
-                        style: TextStyle(
-                            color: isSelected
-                                ? AppColors.primary
-                                : AppColors.textPrimary,
-                            fontWeight: isSelected
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            fontSize: 14)),
+                    Text(
+                      rate.label,
+                      style: TextStyle(
+                        color: isSelected
+                            ? AppColors.primary
+                            : AppColors.textPrimary,
+                        fontWeight: isSelected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        fontSize: 14,
+                      ),
+                    ),
                     const Spacer(),
                     if (isSelected)
-                      Icon(Icons.check_circle_rounded,
-                          color: AppColors.primary, size: 20),
+                      Icon(
+                        Icons.check_circle_rounded,
+                        color: AppColors.primary,
+                        size: 20,
+                      ),
                   ],
                 ),
               ),
@@ -740,7 +809,9 @@ class _CalibrationCardState extends ConsumerState<_CalibrationCard> {
 
     setState(() => _isSaving = true);
     try {
-      await ref.read(supabaseServiceProvider.notifier).updateDeviceMultipliers(
+      await ref
+          .read(supabaseServiceProvider.notifier)
+          .updateDeviceMultipliers(
             solarMultiplier: solar,
             batteryMultiplier: battery,
             currentOffset: offset,
@@ -757,10 +828,13 @@ class _CalibrationCardState extends ConsumerState<_CalibrationCard> {
 
   void _toast(String msg, {bool error = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
         content: Text(msg),
         backgroundColor: error ? AppColors.error : AppColors.success,
-        behavior: SnackBarBehavior.floating));
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   @override
@@ -776,23 +850,32 @@ class _CalibrationCardState extends ConsumerState<_CalibrationCard> {
           Text(
             'Only modify if you are calibrating sensor readings against a multimeter.',
             style: TextStyle(
-                fontSize: 12, color: AppColors.textSecondary, height: 1.4),
+              fontSize: 12,
+              color: AppColors.textSecondary,
+              height: 1.4,
+            ),
           ),
           const SizedBox(height: 16),
           configAsync.when(
             data: (config) {
               if (config == null) {
-                return Text('No device configuration found.',
-                    style:
-                        TextStyle(color: AppColors.textMuted, fontSize: 13));
+                return Text(
+                  'No device configuration found.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                );
               }
               if (!_initialized) {
-                _solarCtrl.text = config.solarVoltageMultiplier.toStringAsFixed(4);
-                _batteryCtrl.text =
-                    config.batteryVoltageMultiplier.toStringAsFixed(4);
-                _offsetCtrl.text = config.currentSensorOffset.toStringAsFixed(4);
-                _divisorCtrl.text =
-                    config.currentSensorDivisor.toStringAsFixed(4);
+                _solarCtrl.text = config.solarVoltageMultiplier.toStringAsFixed(
+                  4,
+                );
+                _batteryCtrl.text = config.batteryVoltageMultiplier
+                    .toStringAsFixed(4);
+                _offsetCtrl.text = config.currentSensorOffset.toStringAsFixed(
+                  4,
+                );
+                _divisorCtrl.text = config.currentSensorDivisor.toStringAsFixed(
+                  4,
+                );
                 _initialized = true;
               }
               return Container(
@@ -821,7 +904,8 @@ class _CalibrationCardState extends ConsumerState<_CalibrationCard> {
                           foregroundColor: AppColors.textOnPrimary,
                           elevation: 0,
                           shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10)),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
                         child: _isSaving
@@ -829,9 +913,14 @@ class _CalibrationCardState extends ConsumerState<_CalibrationCard> {
                                 width: 20,
                                 height: 20,
                                 child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white))
-                            : const Text('Save Calibration',
-                                style: TextStyle(fontWeight: FontWeight.w600)),
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Save Calibration',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
                       ),
                     ),
                   ],
@@ -839,13 +928,19 @@ class _CalibrationCardState extends ConsumerState<_CalibrationCard> {
               );
             },
             loading: () => Center(
-                child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                        color: AppColors.primary, strokeWidth: 2))),
-            error: (_, __) => Text('Unable to load device config',
-                style: TextStyle(color: AppColors.error, fontSize: 13)),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  color: AppColors.primary,
+                  strokeWidth: 2,
+                ),
+              ),
+            ),
+            error: (_, __) => Text(
+              'Unable to load device config',
+              style: TextStyle(color: AppColors.error, fontSize: 13),
+            ),
           ),
         ],
       ),
@@ -857,11 +952,14 @@ class _CalibrationCardState extends ConsumerState<_CalibrationCard> {
       children: [
         Expanded(
           flex: 3,
-          child: Text(label,
-              style: TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500)),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ),
         const SizedBox(width: 8),
         Expanded(
@@ -875,15 +973,19 @@ class _CalibrationCardState extends ConsumerState<_CalibrationCard> {
             ),
             child: TextField(
               controller: controller,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               textAlign: TextAlign.center,
               style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600),
+                color: AppColors.textPrimary,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
               decoration: const InputDecoration(
-                  contentPadding: EdgeInsets.zero, border: InputBorder.none),
+                contentPadding: EdgeInsets.zero,
+                border: InputBorder.none,
+              ),
             ),
           ),
         ),
@@ -891,4 +993,3 @@ class _CalibrationCardState extends ConsumerState<_CalibrationCard> {
     );
   }
 }
-

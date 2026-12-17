@@ -79,8 +79,9 @@ void main() {
   });
 
   group('Redesigned widgets', () {
-    testWidgets('LiquidBatteryBox shows percentage, voltage and trend',
-        (tester) async {
+    testWidgets('LiquidBatteryBox shows percentage, voltage and trend', (
+      tester,
+    ) async {
       AppColors.isDark = true;
       await tester.pumpWidget(
         MaterialApp(
@@ -106,8 +107,9 @@ void main() {
       expect(find.text('Charging'), findsOneWidget);
     });
 
-    testWidgets('PowerHistoryChart supports horizontal finger scrubbing',
-        (tester) async {
+    testWidgets('PowerHistoryChart supports horizontal finger scrubbing', (
+      tester,
+    ) async {
       AppColors.isDark = true;
       final base = DateTime(2026, 12, 14, 14, 0, 0);
       final pts = [

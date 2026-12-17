@@ -107,8 +107,9 @@ class _LoginScreenState extends State<LoginScreen>
           content: const Text('Password reset email sent'),
           backgroundColor: AppColors.success,
           behavior: SnackBarBehavior.floating,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
       );
     } catch (e) {
@@ -140,10 +141,14 @@ class _LoginScreenState extends State<LoginScreen>
                         shape: BoxShape.circle,
                         color: AppColors.primary.withValues(alpha: 0.1),
                         border: Border.all(
-                          color: AppColors.primary.withValues(alpha: 0.2)),
+                          color: AppColors.primary.withValues(alpha: 0.2),
+                        ),
                       ),
-                      child: Icon(Icons.bolt_rounded,
-                          color: AppColors.primary, size: 36),
+                      child: Icon(
+                        Icons.bolt_rounded,
+                        color: AppColors.primary,
+                        size: 36,
+                      ),
                     ),
                     const SizedBox(height: 20),
                     // Brand Logo
@@ -156,11 +161,13 @@ class _LoginScreenState extends State<LoginScreen>
                         ),
                         children: [
                           TextSpan(
-                              text: 'Kera',
-                              style: TextStyle(color: AppColors.primary)),
+                            text: 'Kera',
+                            style: TextStyle(color: AppColors.primary),
+                          ),
                           TextSpan(
-                              text: 'Volt',
-                              style: TextStyle(color: AppColors.textPrimary)),
+                            text: 'Volt',
+                            style: TextStyle(color: AppColors.textPrimary),
+                          ),
                         ],
                       ),
                     ),
@@ -256,7 +263,8 @@ class _LoginScreenState extends State<LoginScreen>
                                   size: 20,
                                 ),
                                 onPressed: () => setState(
-                                    () => _obscurePassword = !_obscurePassword),
+                                  () => _obscurePassword = !_obscurePassword,
+                                ),
                               ),
                               validator: (v) {
                                 if (v == null || v.isEmpty) {
@@ -297,13 +305,18 @@ class _LoginScreenState extends State<LoginScreen>
                                   color: AppColors.error.withValues(alpha: 0.1),
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
-                                    color: AppColors.error.withValues(alpha: 0.3),
+                                    color: AppColors.error.withValues(
+                                      alpha: 0.3,
+                                    ),
                                   ),
                                 ),
                                 child: Row(
                                   children: [
-                                    Icon(Icons.error_outline,
-                                        color: AppColors.error, size: 18),
+                                    Icon(
+                                      Icons.error_outline,
+                                      color: AppColors.error,
+                                      size: 18,
+                                    ),
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
@@ -330,8 +343,8 @@ class _LoginScreenState extends State<LoginScreen>
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: AppColors.primary,
                                   foregroundColor: AppColors.textOnPrimary,
-                                  disabledBackgroundColor:
-                                      AppColors.primary.withValues(alpha: 0.5),
+                                  disabledBackgroundColor: AppColors.primary
+                                      .withValues(alpha: 0.5),
                                   elevation: 0,
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(16),
@@ -389,8 +402,7 @@ class _LoginScreenState extends State<LoginScreen>
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
             border: isActive
-                ? Border.all(
-                    color: AppColors.primary.withValues(alpha: 0.3))
+                ? Border.all(color: AppColors.primary.withValues(alpha: 0.3))
                 : null,
           ),
           child: Center(
@@ -399,9 +411,7 @@ class _LoginScreenState extends State<LoginScreen>
               style: GoogleFonts.inter(
                 fontSize: 13,
                 fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
-                color: isActive
-                    ? AppColors.primary
-                    : AppColors.textMuted,
+                color: isActive ? AppColors.primary : AppColors.textMuted,
               ),
             ),
           ),
@@ -456,9 +466,7 @@ class _LoginScreenState extends State<LoginScreen>
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: AppColors.error.withValues(alpha: 0.5),
-          ),
+          borderSide: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
         ),
         focusedErrorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -467,12 +475,11 @@ class _LoginScreenState extends State<LoginScreen>
             width: 1.5,
           ),
         ),
-        errorStyle: GoogleFonts.inter(
-          fontSize: 12,
-          color: AppColors.error,
+        errorStyle: GoogleFonts.inter(fontSize: 12, color: AppColors.error),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 16,
         ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       ),
     );
   }

@@ -47,7 +47,6 @@ class NotificationsScreen extends ConsumerWidget {
                   notifier.setOffline(v);
                 },
               ),
-
             ],
           ),
         ),
@@ -61,17 +60,21 @@ class NotificationsScreen extends ConsumerWidget {
           ),
           child: Row(
             children: [
-              Icon(Icons.info_outline_rounded,
-                  color: AppColors.textMuted, size: 18),
+              Icon(
+                Icons.info_outline_rounded,
+                color: AppColors.textMuted,
+                size: 18,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   'Alerts are delivered on this device while the app is running. '
                   'Make sure notifications are enabled for Keravolt in your system settings.',
                   style: GoogleFonts.inter(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                      height: 1.4),
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                    height: 1.4,
+                  ),
                 ),
               ),
             ],
@@ -122,15 +125,23 @@ class _AlertTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title,
-                    style: GoogleFonts.inter(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary)),
+                Text(
+                  title,
+                  style: GoogleFonts.inter(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
                 const SizedBox(height: 2),
-                Text(subtitle,
-                    style: GoogleFonts.inter(
-                        fontSize: 12, color: AppColors.textMuted, height: 1.3)),
+                Text(
+                  subtitle,
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    color: AppColors.textMuted,
+                    height: 1.3,
+                  ),
+                ),
               ],
             ),
           ),

@@ -81,4 +81,5 @@ class InsightsSettingsNotifier extends Notifier<InsightsSettings> {
 
 final insightsSettingsProvider =
     NotifierProvider<InsightsSettingsNotifier, InsightsSettings>(
-        InsightsSettingsNotifier.new);
+      InsightsSettingsNotifier.new,
+    );

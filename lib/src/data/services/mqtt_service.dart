@@ -42,7 +42,10 @@ class MqttCredentials {
   });
 
   bool get isExpired =>
-      expiresAt != null && DateTime.now().toUtc().isAfter(expiresAt!.subtract(const Duration(seconds: 60)));
+      expiresAt != null &&
+      DateTime.now().toUtc().isAfter(
+        expiresAt!.subtract(const Duration(seconds: 60)),
+      );
 }
 
 class MqttHealthSnapshot {
@@ -115,7 +118,8 @@ class MqttCredentialRepository {
             username: data['username'] as String,
             password: data['password'] as String,
             topic: (data['topic'] as String?) ?? 'keravolt/live',
-            commandTopic: (data['command_topic'] as String?) ?? 'keravolt/command',
+            commandTopic:
+                (data['command_topic'] as String?) ?? 'keravolt/command',
             expiresAt: data['expires_at'] != null
                 ? DateTime.tryParse(data['expires_at'].toString())
                 : null,
@@ -168,7 +172,10 @@ class MqttCredentialRepository {
     await prefs.setInt(_kPort, port);
     await prefs.setString(_kUser, username.trim());
     await prefs.setString(_kPass, password);
-    await prefs.setString(_kTopic, topic.trim().isEmpty ? 'keravolt/live' : topic.trim());
+    await prefs.setString(
+      _kTopic,
+      topic.trim().isEmpty ? 'keravolt/live' : topic.trim(),
+    );
   }
 
   static Future<void> clearLocalCredentials() async {
@@ -180,8 +187,10 @@ class MqttCredentialRepository {
     await prefs.remove(_kTopic);
   }
 
-  static Future<({String host, int port, String username, bool hasPassword, String topic})>
-      loadMaskedSummary() async {
+  static Future<
+    ({String host, int port, String username, bool hasPassword, String topic})
+  >
+  loadMaskedSummary() async {
     final prefs = await SharedPreferences.getInstance();
     return (
       host: prefs.getString(_kHost) ?? '',
@@ -237,9 +246,11 @@ class KeravoltMqttClient {
     if (!inForeground) {
       _reconnectTimer?.cancel();
       await _teardownClient();
-      _emitHealth(_health.status == MqttLinkStatus.unconfigured
-          ? MqttLinkStatus.unconfigured
-          : MqttLinkStatus.pausedBackground);
+      _emitHealth(
+        _health.status == MqttLinkStatus.unconfigured
+            ? MqttLinkStatus.unconfigured
+            : MqttLinkStatus.pausedBackground,
+      );
     } else {
       if (_health.status != MqttLinkStatus.connected && !_connecting) {
         _backoffAttempt = 0;
@@ -259,7 +270,9 @@ class KeravoltMqttClient {
 
   Future<void> _connectInternal() async {
     if (_disposed || _connecting || !_foreground) return;
-    if (_client?.connectionStatus?.state == MqttConnectionState.connected) return;
+    if (_client?.connectionStatus?.state == MqttConnectionState.connected) {
+      return;
+    }
 
     _connecting = true;
     _emitHealth(MqttLinkStatus.connecting, error: null);
@@ -271,7 +284,8 @@ class KeravoltMqttClient {
       if (creds == null) {
         _emitHealth(
           MqttLinkStatus.unconfigured,
-          error: 'Configure MQTT broker credentials in Device Tools or deploy mqtt-token Edge Function.',
+          error:
+              'Configure MQTT broker credentials in Device Tools or deploy mqtt-token Edge Function.',
         );
         return;
       }
@@ -280,7 +294,11 @@ class KeravoltMqttClient {
 
       final clientId =
           'keravolt_${_activeDeviceId}_${DateTime.now().millisecondsSinceEpoch % 100000}';
-      final client = MqttServerClient.withPort(creds.host, clientId, creds.port);
+      final client = MqttServerClient.withPort(
+        creds.host,
+        clientId,
+        creds.port,
+      );
       client.secure = true;
       client.securityContext = SecurityContext.defaultContext;
       // Strict TLS certificate validation (never accept untrusted certificates)
@@ -315,7 +333,9 @@ class KeravoltMqttClient {
           status: MqttLinkStatus.connected,
           brokerHost: creds.host,
           credentialOrigin: creds.origin,
-          reconnectCount: _health.reconnectCount + (_health.lastConnectedAt != null ? 1 : 0),
+          reconnectCount:
+              _health.reconnectCount +
+              (_health.lastConnectedAt != null ? 1 : 0),
           recentReconnects: _recentReconnectTimestamps.length,
           messageCount: _health.messageCount,
           malformedCount: _health.malformedCount,
@@ -363,17 +383,23 @@ class KeravoltMqttClient {
           continue;
         }
 
-        final packetTime =
-            DateTime.now().toUtc().subtract(Duration(milliseconds: age));
-        final seq = (decoded['seq'] ?? decoded['packet_seq']) as int?;
+        final packetTime = DateTime.now().toUtc().subtract(
+          Duration(milliseconds: age),
+        );
+        final seq =
+            (decoded['seq'] ?? decoded['packet_seq'] ?? decoded['sequence'])
+                as int?;
 
         // Duplicate / out-of-order guard
         if (seq != null && _lastSeq != null && seq == _lastSeq) {
           _incrementDuplicate();
           continue;
         }
-        if (_lastPacketTime != null &&
-            packetTime.isBefore(_lastPacketTime!.subtract(const Duration(milliseconds: 200)))) {
+        if (seq == null &&
+            _lastPacketTime != null &&
+            packetTime.isBefore(
+              _lastPacketTime!.subtract(const Duration(milliseconds: 1500)),
+            )) {
           _incrementDuplicate();
           continue;
         }
@@ -453,7 +479,10 @@ class KeravoltMqttClient {
   void _scheduleReconnect(String reason) {
     if (_disposed || !_foreground) return;
     _reconnectTimer?.cancel();
-    final expSec = math.min(60, 2 * math.pow(2, math.min(5, _backoffAttempt)).toInt());
+    final expSec = math.min(
+      60,
+      2 * math.pow(2, math.min(5, _backoffAttempt)).toInt(),
+    );
     final jitterMs = _rand.nextInt(1200);
     _backoffAttempt++;
     _emitHealth(MqttLinkStatus.backoffWaiting, error: reason);

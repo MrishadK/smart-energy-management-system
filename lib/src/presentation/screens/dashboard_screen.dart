@@ -5,15 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
-import '../../data/providers/alert_provider.dart';
 import '../../data/providers/battery_config_provider.dart';
 import '../../data/providers/insights_provider.dart';
 import '../../data/providers/telemetry_provider.dart';
 import '../../data/services/home_ble_service.dart';
-import '../../data/services/notification_service.dart';
+import '../../data/services/sun_tracking_service.dart';
 import '../../data/services/supabase_service.dart';
 import '../../domain/models/solar_telemetry.dart';
-import '../../domain/services/alert_engine.dart';
+import '../../domain/services/kseb_tariff_engine.dart';
+import '../../domain/services/solar_analyzer.dart';
 import '../themes/app_theme.dart';
 import '../themes/app_tokens.dart';
 import '../widgets/energy_flow_card.dart';
@@ -21,11 +21,11 @@ import '../widgets/glass_card.dart';
 import '../widgets/liquid_battery_box.dart';
 import 'analytics_screen.dart';
 import 'battery_screen.dart';
+import 'electricity_bill_screen.dart';
 import 'home_control_screen.dart';
 import 'home_insights_screen.dart';
 import 'settings/settings_hub_screen.dart';
 import 'solar_performance_screen.dart';
-import 'system_health_screen.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
@@ -37,16 +37,12 @@ class DashboardScreen extends ConsumerStatefulWidget {
 class _DashboardScreenState extends ConsumerState<DashboardScreen>
     with WidgetsBindingObserver {
   int _index = 0;
-  late final Timer _clock;
   final _visited = <int>{0};
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _clock = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (mounted) setState(() {});
-    });
   }
 
   @override
@@ -58,7 +54,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _clock.cancel();
     super.dispose();
   }
 
@@ -72,15 +67,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(alertMonitorProvider);
     final telemetryState = ref.watch(effectiveTelemetryProvider);
-    final alertsState = ref.watch(alertMonitorStateProvider);
     final reading = telemetryState.reading;
 
     final pages = <Widget>[
       _HomeOverview(
         state: telemetryState,
-        alertsState: alertsState,
         onToggleBluetooth: () {
           HapticFeedback.selectionClick();
           final enabled = ref.read(bleEnabledProvider);
@@ -106,10 +98,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             MaterialPageRoute(builder: (_) => const SolarPerformanceScreen()),
           );
         },
-        onOpenHealth: () {
+        onOpenTariff: () {
           HapticFeedback.selectionClick();
           Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const SystemHealthScreen()),
+            MaterialPageRoute(builder: (_) => const ElectricityBillScreen()),
           );
         },
       ),
@@ -127,13 +119,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final String badgeLabel;
     switch (telemetryState.freshness) {
       case FreshnessStatus.live:
-        badgeColor =
-            telemetryState.isUsingBle ? AppColors.teal : AppColors.success;
+        badgeColor = telemetryState.isUsingBle
+            ? AppColors.teal
+            : AppColors.success;
         badgeLabel = telemetryState.isUsingBle
             ? 'Live · BLE'
             : reading.sourceTransport == 'mqtt'
-                ? 'Live · MQTT'
-                : 'Live · Cloud';
+            ? 'Live · MQTT'
+            : 'Live · Cloud';
         break;
       case FreshnessStatus.delayed:
         badgeColor = AppColors.warning;
@@ -152,10 +145,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         badgeLabel = 'Syncing';
         break;
     }
-
-    final activeAlertCount = alertsState.activeAlerts.length;
-    final hasCritical = alertsState.activeAlerts
-        .any((a) => a.severity == AlertSeverity.critical);
 
     return Scaffold(
       appBar: AppBar(
@@ -201,41 +190,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'System Health & Alerts',
-            onPressed: () {
-              HapticFeedback.selectionClick();
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SystemHealthScreen()),
-              );
-            },
-            icon: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(
-                  Icons.health_and_safety_outlined,
-                  color: activeAlertCount > 0
-                      ? (hasCritical ? AppColors.error : AppColors.warning)
-                      : AppColors.textSecondary,
-                  size: 22,
-                ),
-                if (activeAlertCount > 0)
-                  Positioned(
-                    right: -3,
-                    top: -3,
-                    child: Container(
-                      width: 9,
-                      height: 9,
-                      decoration: BoxDecoration(
-                        color: hasCritical ? AppColors.error : AppColors.warning,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: AppColors.surface, width: 1.5),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.only(right: 16),
             child: Container(
@@ -249,8 +203,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (telemetryState.isUsingBle)
-                    Icon(Icons.bluetooth_connected_rounded,
-                        size: 13, color: badgeColor)
+                    Icon(
+                      Icons.bluetooth_connected_rounded,
+                      size: 13,
+                      color: badgeColor,
+                    )
                   else
                     StatusDot(
                       color: badgeColor,
@@ -325,23 +282,21 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
 class _HomeOverview extends ConsumerWidget {
   final EffectiveTelemetryState state;
-  final AlertsViewState alertsState;
   final VoidCallback onToggleBluetooth;
   final VoidCallback onOpenControl;
   final VoidCallback onOpenAnalytics;
   final VoidCallback onOpenBattery;
   final VoidCallback onOpenSolarPerformance;
-  final VoidCallback onOpenHealth;
+  final VoidCallback onOpenTariff;
 
   const _HomeOverview({
     required this.state,
-    required this.alertsState,
     required this.onToggleBluetooth,
     required this.onOpenControl,
     required this.onOpenAnalytics,
     required this.onOpenBattery,
     required this.onOpenSolarPerformance,
-    required this.onOpenHealth,
+    required this.onOpenTariff,
   });
 
   String _flowLabel(BatteryFlowState f) {
@@ -375,23 +330,34 @@ class _HomeOverview extends ConsumerWidget {
     final hasBattery = socEst.isAvailable;
     final soc = socEst.soc ?? 0.0;
     final acMode = r.acSourceMode(ksebThreshold);
+    final acAssessment = r.assessAcSource(ksebThreshold);
+    final v6 = r.v6Diagnostics;
     final solarReport = state.solarReport;
-    final runtime = state.runtimePrediction;
+    final todStatus = KsebTodPeriod.statusAt(DateTime.now().toUtc());
 
     final savedAt = service.lastStoredAt ?? r.createdAt;
-    final isLogging = service.historyError == null &&
+    final isLogging =
+        service.historyError == null &&
         savedAt != null &&
         DateTime.now().difference(savedAt).inSeconds < 90;
 
-    final solarAvailable = r.solarValid == true;
+    final solarAvailable = r.hasSolarVoltage;
+    final solarCurrentAvailable = r.hasSolarCurrent;
+    final noSunlight = SolarAnalyzer.isNoSunlight(
+      telemetry: r,
+      isNight: state.sunState.isNight,
+    );
     final solarW = r.displaySolarPower;
     final solarV = r.displaySolarVoltage;
     final solarI = r.displaySolarCurrent;
     final utilization = (solarW / battConfig.ratedSolarWp).clamp(0.0, 1.0);
 
-    final topAlert = alertsState.activeAlerts.isNotEmpty
-        ? alertsState.activeAlerts.first
-        : null;
+    final acSourceEvidence = v6?.acSourceReason != null
+        ? '${v6!.acSourceReason!.replaceAll('_', ' ')}'
+              '${v6.acSourceVoltageSdV != null ? ' · SD ${v6.acSourceVoltageSdV!.toStringAsFixed(2)}V' : ''}'
+        : (acAssessment == AcSourceAssessment.off
+              ? 'PZEM-004T idle'
+              : '${r.gridFrequency.toStringAsFixed(1)} Hz · Inferred (unconfirmed)');
 
     return RefreshIndicator(
       color: AppColors.primary,
@@ -401,183 +367,26 @@ class _HomeOverview extends ConsumerWidget {
         ref.invalidate(analyticsSummaryProvider(AnalyticsPeriod.day));
         ref.invalidate(deviceConfigProvider);
         ref.invalidate(telemetryHistoryProvider);
-        await ref.read(supabaseServiceProvider.notifier).refreshReading();
+        await Future.wait([
+          ref.read(supabaseServiceProvider.notifier).refreshReading(),
+          ref.read(sunTrackingProvider.notifier).refreshWeather(),
+        ]);
       },
       child: ListView(
         key: const PageStorageKey('home_overview'),
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
         children: [
-          _SyncStatusStrip(
+          _WeatherTimeStrip(
+            sun: state.sunState,
             state: state,
             isLogging: isLogging,
             savedAt: savedAt,
             wifiRssi: r.wifiRssi,
-            onTapHealth: onOpenHealth,
           ),
-          if (topAlert != null) ...[
-            const SizedBox(height: 10),
-            _ActiveAlertBanner(
-              alert: topAlert,
-              extraCount: alertsState.activeAlerts.length - 1,
-              onTap: onOpenHealth,
-            ),
-          ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
-          // ─── Hero 1: Fluid Wavy Battery Box Card ───────────────
-          GlowCard(
-            glowColor: !hasBattery
-                ? AppColors.batteryStandby
-                : soc > 0.55
-                    ? AppColors.batteryCharge
-                    : soc > 0.25
-                        ? AppColors.batteryDischarge
-                        : AppColors.batteryCritical,
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(7),
-                      decoration: BoxDecoration(
-                        color: AppColors.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        Icons.battery_charging_full_rounded,
-                        color: AppColors.primary,
-                        size: 16,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(
-                                'BATTERY BANK',
-                                style: GoogleFonts.inter(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.4,
-                                  color: AppColors.textMuted,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Tooltip(
-                                message:
-                                    'State of Charge is estimated from temperature- and load-compensated lead-acid resting voltage lookup (${socEst.summaryLabel}).',
-                                child: Icon(
-                                  Icons.info_outline_rounded,
-                                  size: 13,
-                                  color: AppColors.textMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                          Text(
-                            '${battConfig.displayLabel} · ${socEst.summaryLabel}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.inter(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: onOpenBattery,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.secondarySurface,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppColors.border),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'Details',
-                              style: GoogleFonts.inter(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(width: 2),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 15,
-                              color: AppColors.textMuted,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                LiquidBatteryBox(
-                  soc: soc,
-                  voltage: socEst.rawVoltage ?? r.batteryVoltage,
-                  current: r.batteryCurrent,
-                  power: r.batteryPower,
-                  trend: state.batteryTrend,
-                  hasData: hasBattery,
-                  isEstimated: true,
-                  isStale: socEst.isStale,
-                  showShuntCurrent: r.hasBatteryCurrentSensor,
-                  statusLabel: _flowLabel(state.batteryFlow),
-                  height: 185,
-                  onTap: onOpenBattery,
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    _BatteryStatPill(
-                      label: 'Measured V',
-                      value: hasBattery
-                          ? '${(socEst.rawVoltage ?? r.batteryVoltage).toStringAsFixed(2)} V'
-                          : 'Unavailable',
-                    ),
-                    const SizedBox(width: 8),
-                    _BatteryStatPill(
-                      label: 'Est. SoC',
-                      value: hasBattery
-                          ? '${(soc * 100).round()}% · ${socEst.confidence.name.toUpperCase()}'
-                          : 'Unavailable',
-                    ),
-                    const SizedBox(width: 8),
-                    _BatteryStatPill(
-                      label: r.hasBatteryCurrentSensor ? 'Shunt A' : 'Est. Backup',
-                      value: r.hasBatteryCurrentSensor
-                          ? '${r.batteryCurrent.toStringAsFixed(1)} A'
-                          : runtime.isCalculable
-                              ? (runtime.expectedHours!.isInfinite
-                                  ? 'Solar Covered'
-                                  : '~${runtime.expectedHours!.toStringAsFixed(1)} h')
-                              : 'Standby',
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // ─── Live Solar & AC Output Bento Row ──────────────────
+          // ─── Priority 1: Live Solar Generation & AC Load + Estimated Source ─
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -585,90 +394,193 @@ class _HomeOverview extends ConsumerWidget {
                 child: GestureDetector(
                   onTap: onOpenSolarPerformance,
                   child: _SensorCard(
-                    icon: Icons.wb_sunny_rounded,
-                    accent: solarAvailable
-                        ? (solarReport.isWarning
-                            ? AppColors.warning
-                            : AppColors.solar)
-                        : AppColors.textMuted,
+                    icon: state.sunState.isNight
+                        ? Icons.nights_stay_rounded
+                        : (noSunlight
+                              ? Icons.cloud_outlined
+                              : Icons.wb_sunny_rounded),
+                    accent: !solarAvailable || noSunlight
+                        ? AppColors.textMuted
+                        : (solarReport.isWarning
+                              ? AppColors.warning
+                              : AppColors.solar),
                     title: 'Solar Input ›',
-                    status: !solarAvailable
-                        ? 'Unavailable'
-                        : solarW > 1
-                            ? 'Measured'
-                            : 'Idle',
-                    value: solarAvailable
-                        ? '${solarW.toStringAsFixed(1)} W'
-                        : 'Unavailable',
-                    subtext: solarAvailable
-                        ? '${solarV.toStringAsFixed(1)} V · ${solarI.toStringAsFixed(2)} A'
-                        : 'PV sensor offline',
-                    progress: solarAvailable ? utilization : 0.0,
-                    progressLabel: solarAvailable
-                        ? '${(utilization * 100).round()}% of ${battConfig.ratedSolarWp.round()}Wp'
-                        : 'Waiting for PV packet',
+                    status: state.sunState.isNight
+                        ? 'Nighttime'
+                        : (!solarAvailable
+                              ? 'Unavailable'
+                              : noSunlight
+                              ? 'No Sunlight'
+                              : !solarCurrentAvailable
+                              ? 'V Only'
+                              : solarW > 1
+                              ? 'Producing'
+                              : 'Idle'),
+                    value: state.sunState.isNight
+                        ? (solarAvailable && solarCurrentAvailable
+                              ? '${solarW.toStringAsFixed(0)} W'
+                              : '0 W')
+                        : (!solarAvailable
+                              ? 'Unavailable'
+                              : !solarCurrentAvailable
+                              ? 'Unavailable'
+                              : noSunlight
+                              ? 'No Sunlight'
+                              : '${solarW.toStringAsFixed(1)} W'),
+                    subtext: state.sunState.isNight
+                        ? 'Nighttime · Expected 0 W'
+                        : (!solarAvailable
+                              ? 'PV voltage unavailable'
+                              : !solarCurrentAvailable
+                              ? '${solarV.toStringAsFixed(1)} V · Current unavail.'
+                              : noSunlight
+                              ? '${state.sunState.weatherLabel} · ${r.solarVoltage.toStringAsFixed(1)} V'
+                              : '${solarV.toStringAsFixed(1)} V · ${solarI.toStringAsFixed(2)} A'),
+                    progress:
+                        !state.sunState.isNight &&
+                            solarAvailable &&
+                            solarCurrentAvailable &&
+                            !noSunlight
+                        ? utilization
+                        : 0.0,
+                    progressLabel: state.sunState.isNight
+                        ? 'Sun below horizon (Nooradi)'
+                        : (!solarAvailable
+                              ? 'Waiting for PV sensor'
+                              : noSunlight
+                              ? 'Low irradiance'
+                              : 'Exp ~${solarReport.expectedClearSkyWatts.toStringAsFixed(0)} W (${solarReport.solarElevationDeg.toStringAsFixed(0)}°)'),
                   ),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: _SensorCard(
-                  icon: acMode == AcSourceMode.inverter
+                  icon: acAssessment == AcSourceAssessment.inverterLikely
                       ? Icons.bolt_rounded
                       : Icons.electrical_services_rounded,
                   accent: r.gridValid != true
                       ? AppColors.textMuted
-                      : acMode == AcSourceMode.ksebGrid
-                          ? AppColors.grid
-                          : acMode == AcSourceMode.inverter
-                              ? AppColors.teal
-                              : AppColors.textMuted,
-                  title: acMode == AcSourceMode.ksebGrid
-                      ? 'KSEB Grid'
-                      : acMode == AcSourceMode.inverter
-                          ? 'Inverter Out'
-                          : 'AC Output',
+                      : acAssessment == AcSourceAssessment.ksebLikely
+                      ? AppColors.grid
+                      : acAssessment == AcSourceAssessment.inverterLikely
+                      ? AppColors.teal
+                      : AppColors.warning,
+                  title: 'AC Load',
                   status: r.gridValid != true
                       ? 'Unavailable'
-                      : acMode == AcSourceMode.ksebGrid
-                          ? 'KSEB Mains'
-                          : acMode == AcSourceMode.inverter
-                              ? 'Inverter'
-                              : 'AC Off',
+                      : acAssessment.label,
                   value: r.gridValid != true
                       ? 'Unavailable'
                       : acMode == AcSourceMode.off
-                          ? '0 W'
-                          : r.hasValidAcActivePower
-                              ? '${r.gridPower.toStringAsFixed(0)} W'
-                              : 'W Unavail.',
+                      ? '0 W'
+                      : r.hasValidAcActivePower
+                      ? '${r.gridPower.toStringAsFixed(0)} W'
+                      : 'W Unavail.',
                   subtext: r.gridValid != true
                       ? 'PZEM-004T offline'
                       : acMode != AcSourceMode.off
-                          ? '${r.gridVoltage.toStringAsFixed(0)} V · ${r.gridApparentPowerVa.toStringAsFixed(0)} VA'
-                          : '0 V AC · Standby',
-                  progress: acMode != AcSourceMode.off && r.hasValidAcActivePower
+                      ? '${r.gridVoltage.toStringAsFixed(0)} V · ${r.gridCurrent.toStringAsFixed(2)} A · ${r.gridApparentPowerVa.toStringAsFixed(0)} VA'
+                      : '0 V · 0.00 A · Standby',
+                  progress:
+                      acMode != AcSourceMode.off && r.hasValidAcActivePower
                       ? (r.gridPower / 1350.0).clamp(0.0, 1.0)
                       : 0.0,
-                  progressLabel: acMode == AcSourceMode.ksebGrid
-                      ? '${r.gridFrequency.toStringAsFixed(1)} Hz · ≥${ksebThreshold.toStringAsFixed(0)}V'
-                      : acMode == AcSourceMode.inverter
-                          ? '${r.gridFrequency.toStringAsFixed(1)} Hz · Solar/Batt'
-                          : 'PZEM-004T idle',
+                  progressLabel: acSourceEvidence,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+
+          // ─── Priority 2: Compact Horizontal Battery Bank Card ──
+          RepaintBoundary(
+            child: CompactBatteryBankCard(
+              soc: hasBattery ? soc : null,
+              voltage: hasBattery
+                  ? (socEst.rawVoltage ?? r.batteryVoltage)
+                  : null,
+              currentAmps: r.hasBatteryCurrentSensor ? r.batteryCurrent : null,
+              hasShuntCurrent: r.hasBatteryCurrentSensor,
+              trend: state.batteryTrend,
+              isEstimated: true,
+              isStale: socEst.isStale,
+              statusLabel: _flowLabel(state.batteryFlow),
+              bankLabel: battConfig.displayLabel,
+              onTap: onOpenBattery,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // ─── Priority 3: Active KSEB ToD Tariff & Bill Shortcut ─
+          GestureDetector(
+            onTap: onOpenTariff,
+            child: FlatCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color:
+                          (todStatus.period == KsebTodPeriod.peak
+                                  ? AppColors.warning
+                                  : AppColors.primary)
+                              .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      Icons.receipt_long_rounded,
+                      size: 18,
+                      color: todStatus.period == KsebTodPeriod.peak
+                          ? AppColors.warning
+                          : AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'KSEB ToD: ${todStatus.period.code} (${todStatus.period.label} · ${(todStatus.period.defaultMultiplier * 100).round()}%)',
+                          style: GoogleFonts.inter(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          'Next: ${todStatus.nextPeriod.label} in ${todStatus.remaining.inHours}h ${todStatus.remaining.inMinutes.remainder(60)}m · Tap for bill analytics',
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: AppColors.textMuted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
 
           // ─── Live Energy Flow Diagram ──────────────────────────
-          EnergyFlowCard(
-            telemetry: r,
-            batteryTrend: state.batteryTrend,
-            soc: soc,
-            ksebThreshold: ksebThreshold,
+          RepaintBoundary(
+            child: EnergyFlowCard(
+              telemetry: r,
+              batteryTrend: state.batteryTrend,
+              soc: soc,
+              ksebThreshold: ksebThreshold,
+            ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
           // ─── Today's Energy Snapshot ───────────────────────────
           todayAsync.when(
@@ -688,8 +600,11 @@ class _HomeOverview extends ConsumerWidget {
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.bolt_rounded,
-                              color: AppColors.primary, size: 17),
+                          Icon(
+                            Icons.bolt_rounded,
+                            color: AppColors.primary,
+                            size: 17,
+                          ),
                           const SizedBox(width: 6),
                           Text(
                             'TODAY\'S ENERGY',
@@ -812,10 +727,11 @@ class _HomeOverview extends ConsumerWidget {
                           width: 38,
                           height: 38,
                           decoration: BoxDecoration(
-                            color: (r.relayStatus == true
-                                    ? AppColors.primary
-                                    : AppColors.textMuted)
-                                .withValues(alpha: 0.14),
+                            color:
+                                (r.relayStatus == true
+                                        ? AppColors.primary
+                                        : AppColors.textMuted)
+                                    .withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(11),
                           ),
                           child: Icon(
@@ -845,12 +761,12 @@ class _HomeOverview extends ConsumerWidget {
                                 r.relayStatus == null
                                     ? 'Tap to manage relay & auto mode'
                                     : r.relayStatus!
-                                        ? (r.autoMode == true
-                                            ? 'Relay ON · Auto mode'
-                                            : 'Relay ON · Manual mode')
-                                        : (r.autoMode == true
-                                            ? 'Relay OFF · Auto mode'
-                                            : 'Relay OFF · Manual mode'),
+                                    ? (r.autoMode == true
+                                          ? 'Relay ON · Auto mode'
+                                          : 'Relay ON · Manual mode')
+                                    : (r.autoMode == true
+                                          ? 'Relay OFF · Auto mode'
+                                          : 'Relay OFF · Manual mode'),
                                 style: GoogleFonts.inter(
                                   fontSize: 12,
                                   color: AppColors.textSecondary,
@@ -874,10 +790,11 @@ class _HomeOverview extends ConsumerWidget {
                       width: 38,
                       height: 38,
                       decoration: BoxDecoration(
-                        color: (state.bluetoothEnabled
-                                ? AppColors.teal
-                                : AppColors.textMuted)
-                            .withValues(alpha: 0.14),
+                        color:
+                            (state.bluetoothEnabled
+                                    ? AppColors.teal
+                                    : AppColors.textMuted)
+                                .withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(11),
                       ),
                       child: Icon(
@@ -905,9 +822,9 @@ class _HomeOverview extends ConsumerWidget {
                             !state.bluetoothEnabled
                                 ? 'Local backup when Wi-Fi is away'
                                 : state.systemHealth.ble.message ??
-                                    (state.isUsingBle
-                                        ? 'Connected · Live local stream'
-                                        : 'Scanning / Auto-reconnect ready'),
+                                      (state.isUsingBle
+                                          ? 'Connected · Live local stream'
+                                          : 'Scanning / Auto-reconnect ready'),
                             style: GoogleFonts.inter(
                               fontSize: 12,
                               color: AppColors.textSecondary,
@@ -952,189 +869,156 @@ class _HomeOverview extends ConsumerWidget {
   }
 }
 
-class _ActiveAlertBanner extends StatelessWidget {
-  final SystemAlert alert;
-  final int extraCount;
-  final VoidCallback onTap;
-
-  const _ActiveAlertBanner({
-    required this.alert,
-    required this.extraCount,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final color = alert.severity == AlertSeverity.critical
-        ? AppColors.error
-        : alert.severity == AlertSeverity.warning
-            ? AppColors.warning
-            : AppColors.teal;
-
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withValues(alpha: 0.4)),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.warning_amber_rounded, color: color, size: 19),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    extraCount > 0
-                        ? '${alert.title} (+$extraCount more)'
-                        : alert.title,
-                    style: GoogleFonts.inter(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: color,
-                    ),
-                  ),
-                  Text(
-                    alert.explanation,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(
-                      fontSize: 11,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right_rounded, color: color, size: 18),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SyncStatusStrip extends StatelessWidget {
+class _WeatherTimeStrip extends StatefulWidget {
+  final SunTrackingState sun;
   final EffectiveTelemetryState state;
   final bool isLogging;
   final DateTime? savedAt;
   final int wifiRssi;
-  final VoidCallback onTapHealth;
 
-  const _SyncStatusStrip({
+  const _WeatherTimeStrip({
+    required this.sun,
     required this.state,
     required this.isLogging,
     required this.savedAt,
     required this.wifiRssi,
-    required this.onTapHealth,
   });
 
   @override
+  State<_WeatherTimeStrip> createState() => _WeatherTimeStripState();
+}
+
+class _WeatherTimeStripState extends State<_WeatherTimeStrip> {
+  late Timer _clock;
+  late DateTime _istNow;
+
+  @override
+  void initState() {
+    super.initState();
+    _istNow = currentNooradiIstTime();
+    _clock = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (mounted) setState(() => _istNow = currentNooradiIstTime());
+    });
+  }
+
+  @override
+  void dispose() {
+    _clock.cancel();
+    super.dispose();
+  }
+
+  IconData _weatherIcon(SunTrackingState sun) {
+    final code = sun.weatherCode ?? 0;
+    if (code >= 95) return Icons.thunderstorm_rounded;
+    if (code >= 51) return Icons.water_drop_rounded;
+    if (code == 3 || (sun.cloudCoverPct ?? 0) >= 75) {
+      return Icons.cloud_rounded;
+    }
+    if (code == 2 || (sun.cloudCoverPct ?? 0) >= 35) {
+      return sun.isNight ? Icons.nights_stay_rounded : Icons.wb_cloudy_rounded;
+    }
+    return sun.isNight ? Icons.nights_stay_rounded : Icons.wb_sunny_rounded;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final timeStr = savedAt != null
-        ? DateFormat('h:mm:ss a').format(savedAt!.toLocal())
+    final sun = widget.sun;
+    final istTimeStr = DateFormat('h:mm a').format(_istNow);
+    final tempStr = sun.temperatureC != null
+        ? '${sun.temperatureC!.toStringAsFixed(0)}°C'
+        : null;
+    final cloudStr = sun.cloudCoverPct != null
+        ? '${sun.cloudCoverPct}% cloud'
+        : null;
+    final weatherSummary = [
+      sun.weatherLabel,
+      if (tempStr != null) tempStr,
+      if (cloudStr != null) cloudStr,
+    ].join(' · ');
+
+    final syncTime = widget.savedAt != null
+        ? DateFormat('h:mm:ss a').format(widget.savedAt!.toLocal())
         : null;
 
-    return GestureDetector(
-      onTap: onTapHealth,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              isLogging ? Icons.cloud_done_outlined : Icons.sync_rounded,
-              size: 15,
-              color: isLogging ? AppColors.success : AppColors.textSecondary,
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                state.freshness == FreshnessStatus.live
-                    ? (isLogging
-                        ? 'Live telemetry · Cloud synced'
-                        : 'Live stream active')
-                    : timeStr != null
-                        ? 'Last sample $timeStr · Health ${state.systemHealth.overallScore}/100'
-                        : 'Connecting to Keravolt gateway...',
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textSecondary,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                _weatherIcon(sun),
+                size: 16,
+                color: sun.isNight ? AppColors.teal : AppColors.solar,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  'Nooradi, Malappuram · $istTimeStr IST',
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
               ),
-            ),
-            if (wifiRssi != 0 && state.cloudLive) ...[
+              if (widget.wifiRssi != 0 && widget.state.cloudLive) ...[
+                Icon(Icons.wifi_rounded, size: 12, color: AppColors.textMuted),
+                const SizedBox(width: 4),
+                Text(
+                  '${widget.wifiRssi} dBm',
+                  style: GoogleFonts.jetBrainsMono(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  weatherSummary,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
               const SizedBox(width: 8),
-              Icon(Icons.wifi_rounded, size: 13, color: AppColors.textMuted),
+              Icon(
+                widget.isLogging
+                    ? Icons.cloud_done_outlined
+                    : Icons.sync_rounded,
+                size: 12,
+                color: widget.isLogging
+                    ? AppColors.success
+                    : AppColors.textMuted,
+              ),
               const SizedBox(width: 4),
               Text(
-                '$wifiRssi dBm',
+                widget.state.freshness == FreshnessStatus.live
+                    ? 'Synced'
+                    : (syncTime ?? 'Syncing'),
                 style: GoogleFonts.jetBrainsMono(
                   fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
                   color: AppColors.textMuted,
                 ),
               ),
             ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BatteryStatPill extends StatelessWidget {
-  final String label;
-  final String value;
-  const _BatteryStatPill({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: BoxDecoration(
-          color: AppColors.secondarySurface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: GoogleFonts.inter(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textMuted,
-              ),
-            ),
-            const SizedBox(height: 2),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                value,
-                style: GoogleFonts.jetBrainsMono(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1220,13 +1104,16 @@ class _SensorCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          Text(
-            subtext,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.jetBrainsMono(
-              fontSize: 11,
-              color: AppColors.textMuted,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              subtext,
+              maxLines: 1,
+              style: GoogleFonts.jetBrainsMono(
+                fontSize: 11,
+                color: AppColors.textMuted,
+              ),
             ),
           ),
           const SizedBox(height: 10),

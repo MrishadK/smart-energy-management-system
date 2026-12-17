@@ -117,15 +117,12 @@ class NotificationService {
 class AlertSettings {
   final bool battery;
   final bool offline;
-  const AlertSettings({
-    this.battery = true,
-    this.offline = true,
-  });
+  const AlertSettings({this.battery = true, this.offline = true});
 
   AlertSettings copyWith({bool? battery, bool? offline}) => AlertSettings(
-        battery: battery ?? this.battery,
-        offline: offline ?? this.offline,
-      );
+    battery: battery ?? this.battery,
+    offline: offline ?? this.offline,
+  );
 }
 
 class AlertSettingsNotifier extends Notifier<AlertSettings> {
@@ -159,8 +156,8 @@ class AlertSettingsNotifier extends Notifier<AlertSettings> {
 
 final alertSettingsProvider =
     NotifierProvider<AlertSettingsNotifier, AlertSettings>(
-  AlertSettingsNotifier.new,
-);
+      AlertSettingsNotifier.new,
+    );
 
 /// Kept alive by the dashboard to run the debounced, hysteresis-backed alert engine.
 final alertMonitorProvider = Provider<void>((ref) {

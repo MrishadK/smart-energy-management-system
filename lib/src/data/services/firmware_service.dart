@@ -54,16 +54,18 @@ final firmwareListProvider = FutureProvider<List<FirmwareFile>>((ref) async {
           .from(_kFirmwareBucket)
           .getPublicUrl(file.name);
 
-      firmwares.add(FirmwareFile(
-        name: file.name,
-        publicUrl: publicUrl,
-        updatedAt: file.updatedAt != null
-            ? DateTime.tryParse(file.updatedAt!)
-            : null,
-        sizeBytes: file.metadata?['size'] is int
-            ? file.metadata!['size'] as int
-            : null,
-      ));
+      firmwares.add(
+        FirmwareFile(
+          name: file.name,
+          publicUrl: publicUrl,
+          updatedAt: file.updatedAt != null
+              ? DateTime.tryParse(file.updatedAt!)
+              : null,
+          sizeBytes: file.metadata?['size'] is int
+              ? file.metadata!['size'] as int
+              : null,
+        ),
+      );
     }
 
     return firmwares;

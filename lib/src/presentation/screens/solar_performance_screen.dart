@@ -2,28 +2,54 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
 
 import '../../data/providers/battery_config_provider.dart';
+import '../../data/providers/historical_analytics_provider.dart';
+import '../../data/providers/solar_site_provider.dart';
 import '../../data/providers/telemetry_provider.dart';
-import '../../data/services/supabase_service.dart';
 import '../../domain/models/solar_telemetry.dart';
 import '../../domain/services/solar_analyzer.dart';
+import '../../domain/services/solar_position.dart';
 import '../themes/app_theme.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/power_gauge.dart';
 import '../widgets/power_history_chart.dart';
 import '../widgets/settings_scaffold.dart';
 
-class SolarPerformanceScreen extends ConsumerWidget {
+class SolarPerformanceScreen extends ConsumerStatefulWidget {
   const SolarPerformanceScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SolarPerformanceScreen> createState() =>
+      _SolarPerformanceScreenState();
+}
+
+class _SolarPerformanceScreenState
+    extends ConsumerState<SolarPerformanceScreen> {
+  bool _configExpanded = false;
+
+  String _fmtDuration(Duration d) {
+    if (d <= Duration.zero) return '0m';
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60);
+    return h > 0 ? '${h}h ${m}m' : '${m}m';
+  }
+
+  String _fmtIstTime(DateTime? dt) {
+    if (dt == null) return '--:--';
+    return DateFormat('hh:mm a').format(dt);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final telemetryState = ref.watch(effectiveTelemetryProvider);
     final config =
         ref.watch(batteryConfigProvider).value ?? const BatteryConfig();
-    final bucketsAsync = ref.watch(chartBucketsProvider(const Duration(hours: 6)));
+    final site = ref.watch(solarSiteProvider).value ?? const SolarSiteConfig();
+    final todayBucketsAsync = ref.watch(historicalBucketsV2Provider);
     final report = telemetryState.solarReport;
+    final sun = telemetryState.sunState;
     final r = telemetryState.reading;
 
     final Color statusColor;
@@ -31,67 +57,87 @@ class SolarPerformanceScreen extends ConsumerWidget {
       case SolarCondition.normalProducing:
       case SolarCondition.mpptThrottledBatteryFull:
         statusColor = AppColors.success;
-        break;
       case SolarCondition.nightStandby:
+      case SolarCondition.noSunlight:
         statusColor = AppColors.textMuted;
-        break;
       case SolarCondition.suspectedShadingOrCloud:
       case SolarCondition.sensorUnavailable:
         statusColor = AppColors.warning;
-        break;
       case SolarCondition.possibleSensorFault:
         statusColor = AppColors.error;
-        break;
     }
 
     return SettingsScaffold(
       title: 'Solar Performance',
-      subtitle: '2×180W series array (${config.ratedSolarWp.round()}Wp) · Ashapower NOVA-40 MPPT',
+      subtitle:
+          '2×180 Wp series (${site.ratedCapacityWp.round()} Wp) · Ashapower NOVA-40 MPPT',
       children: [
-        // ─── Live Generation Arc + Clear-Sky Comparison ──────────
+        // ─── Hero Generation Gauge + Astronomical Status ─────────
         GlowCard(
-          glowColor: AppColors.solar,
+          glowColor: report.isNighttime ? AppColors.teal : AppColors.solar,
           padding: const EdgeInsets.all(18),
           child: Column(
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'LIVE ARRAY OUTPUT',
-                    style: GoogleFonts.inter(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.3,
-                      color: AppColors.textMuted,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        report.isNighttime
+                            ? Icons.nights_stay_rounded
+                            : Icons.wb_sunny_rounded,
+                        size: 16,
+                        color: report.isNighttime
+                            ? AppColors.teal
+                            : AppColors.solar,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'LIVE ARRAY OUTPUT',
+                        style: GoogleFonts.inter(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.3,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
                   ),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: statusColor.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      report.headline,
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: statusColor,
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        report.headline,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.inter(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: statusColor,
+                        ),
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
               PowerGauge(
                 watts: report.currentWatts,
                 maxWatts: report.ratedWatts,
-                size: 210,
+                size: 200,
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               Container(
+                width: double.infinity,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: AppColors.secondarySurface,
@@ -109,25 +155,38 @@ class SolarPerformanceScreen extends ConsumerWidget {
                         height: 1.4,
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
                       children: [
-                        Text(
-                          'Clear-sky model estimate',
-                          style: GoogleFonts.inter(
-                            fontSize: 11.5,
-                            color: AppColors.textMuted,
-                          ),
+                        _TagBadge(
+                          label:
+                              'Measured: ${report.currentWatts != null ? '${report.currentWatts!.toStringAsFixed(1)} W' : 'Unavailable'}',
+                          color: report.currentWatts != null
+                              ? AppColors.solar
+                              : AppColors.warning,
                         ),
-                        Text(
-                          '~${report.expectedClearSkyWatts.toStringAsFixed(0)} W',
-                          style: GoogleFonts.jetBrainsMono(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.solar,
-                          ),
+                        _TagBadge(
+                          label:
+                              'Expected: ${report.expectedClearSkyWatts.toStringAsFixed(0)} W${report.isNighttime ? ' (Night)' : ''}',
+                          color: report.isNighttime
+                              ? AppColors.textMuted
+                              : AppColors.teal,
                         ),
+                        _TagBadge(
+                          label: 'Quality: ${report.measurementQuality.label}',
+                          color: report.measurementQuality.isFault
+                              ? AppColors.warning
+                              : AppColors.success,
+                        ),
+                        if (report.performanceRatioPct != null &&
+                            !report.isNighttime)
+                          _TagBadge(
+                            label:
+                                'Ratio: ${report.performanceRatioPct!.round()}%',
+                            color: AppColors.primary,
+                          ),
                       ],
                     ),
                   ],
@@ -136,7 +195,95 @@ class SolarPerformanceScreen extends ConsumerWidget {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
+
+        // ─── Astronomical & Weather Strip ────────────────────────
+        FlatCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'ASTRONOMY & IRRADIANCE (${site.locationName.toUpperCase()})',
+                    style: GoogleFonts.inter(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.1,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                  Text(
+                    'IST (UTC+05:30)',
+                    style: GoogleFonts.jetBrainsMono(
+                      fontSize: 10,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _CompactMetric(
+                      label: 'Elevation',
+                      value: '${sun.astro.elevationDeg.toStringAsFixed(1)}°',
+                      sub:
+                          'Azimuth ${sun.astro.azimuthDeg.toStringAsFixed(0)}°',
+                    ),
+                  ),
+                  Expanded(
+                    child: _CompactMetric(
+                      label: 'Sunrise / Sunset',
+                      value: _fmtIstTime(sun.sunriseIst),
+                      sub: 'Set ${_fmtIstTime(sun.sunsetIst)}',
+                    ),
+                  ),
+                  Expanded(
+                    child: _CompactMetric(
+                      label: 'Daylight Left',
+                      value: report.isNighttime
+                          ? 'Nighttime'
+                          : _fmtDuration(sun.remainingDaylight),
+                      sub: 'Total ${_fmtDuration(sun.daylightDuration)}',
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: _CompactMetric(
+                      label: 'Weather',
+                      value: sun.weatherLabel,
+                      sub: sun.temperatureC != null
+                          ? '${sun.temperatureC!.toStringAsFixed(1)}°C · ${sun.cloudCoverPct ?? '--'}% cloud'
+                          : 'Weather cache / offline',
+                    ),
+                  ),
+                  Expanded(
+                    child: _CompactMetric(
+                      label: 'Irradiance',
+                      value: sun.shortwaveRadiationWm2 != null
+                          ? '${sun.shortwaveRadiationWm2!.toStringAsFixed(0)} W/m²'
+                          : (report.isNighttime ? '0 W/m²' : '-- W/m²'),
+                      sub: sun.usedForecastIrradiance
+                          ? (site.hasVerifiedOrientation
+                                ? 'POA tilted (${site.panelTiltDegrees!.round()}°)'
+                                : 'GHI forecast')
+                          : 'Astronomical fallback',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
 
         // ─── Key Solar KPIs ──────────────────────────────────────
         Row(
@@ -156,7 +303,8 @@ class SolarPerformanceScreen extends ConsumerWidget {
               child: _KpiBox(
                 label: 'Full-Sun Hours',
                 value: '${report.equivalentFullSunHours.toStringAsFixed(2)} h',
-                sub: 'Yield ÷ ${(report.ratedWatts / 1000).toStringAsFixed(2)} kWp',
+                sub:
+                    'Yield ÷ ${(report.ratedWatts / 1000).toStringAsFixed(2)} kWp',
                 color: AppColors.primary,
               ),
             ),
@@ -169,7 +317,8 @@ class SolarPerformanceScreen extends ConsumerWidget {
               child: _KpiBox(
                 label: 'Daily Peak',
                 value: '${report.dailyPeakWatts.toStringAsFixed(0)} W',
-                sub: '${((report.dailyPeakWatts / report.ratedWatts) * 100).round()}% of rated',
+                sub:
+                    '${((report.dailyPeakWatts / report.ratedWatts) * 100).round()}% of ${report.ratedWatts.round()} Wp',
                 color: AppColors.solar,
               ),
             ),
@@ -177,12 +326,14 @@ class SolarPerformanceScreen extends ConsumerWidget {
             Expanded(
               child: _KpiBox(
                 label: 'PV V / I (Measured)',
-                value: r.solarValid == true
-                    ? '${r.displaySolarVoltage.toStringAsFixed(1)} V'
-                    : 'Unavailable',
-                sub: r.solarValid == true
-                    ? '${r.displaySolarCurrent.toStringAsFixed(2)} A · Vmp ~${config.solarVmp.round()}V'
-                    : 'Waiting for PV sensor',
+                value: !r.hasSolarVoltage
+                    ? (report.isNighttime ? '0 V (Idle)' : 'Unavailable')
+                    : '${r.displaySolarVoltage.toStringAsFixed(1)} V',
+                sub: !r.hasSolarVoltage
+                    ? 'Divider below threshold'
+                    : (r.hasSolarCurrent
+                          ? '${r.displaySolarCurrent.toStringAsFixed(2)} A · Vmp ~${config.solarVmp.round()}V'
+                          : 'Current Unavailable · Vmp ~${config.solarVmp.round()}V'),
                 color: AppColors.textPrimary,
               ),
             ),
@@ -190,14 +341,14 @@ class SolarPerformanceScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 14),
 
-        // ─── 6-Hour Solar Power Trend ────────────────────────────
+        // ─── Actual vs Predicted Production Graph ────────────────
         FlatCard(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '6-Hour Solar Harvest Trend',
+                'Actual vs Predicted Production (Today IST)',
                 style: GoogleFonts.inter(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
@@ -206,37 +357,63 @@ class SolarPerformanceScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                'Bucketed average watts with peak spike metadata',
+                'Measured array W (yellow) overlaid on modeled POA curve (teal). Missing intervals shown as gaps.',
                 style: GoogleFonts.inter(
                   fontSize: 11.5,
                   color: AppColors.textMuted,
                 ),
               ),
               const SizedBox(height: 12),
-              bucketsAsync.when(
+              todayBucketsAsync.when(
                 data: (buckets) {
-                  final pts = buckets
+                  final actualPts = buckets
+                      .where((b) => b.solarAvgW != null)
                       .map(
                         (b) => TelemetryChartPoint(
-                          value: b.solarAvgW,
-                          timestamp: b.timestamp,
+                          value: b.solarAvgW!,
+                          minValue: b.solarMinW,
+                          maxValue: b.solarMaxW,
+                          timestamp: b.timestampUtc,
                           detail:
-                              'Peak ${b.solarMaxW.toStringAsFixed(0)}W · ${b.solarKwh.toStringAsFixed(3)} kWh',
+                              'Peak ${b.solarMaxW?.toStringAsFixed(0) ?? '--'}W · ${b.solarKwh.toStringAsFixed(3)} kWh',
                         ),
                       )
                       .toList();
+                  final predPts = sun.todayForecast
+                      .map(
+                        (f) => TelemetryChartPoint(
+                          value: f.expectedWatts,
+                          timestamp: f.instantUtc,
+                          detail:
+                              'El ${f.solarElevationDeg.toStringAsFixed(0)}° · POA ${f.poaWm2.toStringAsFixed(0)} W/m²',
+                        ),
+                      )
+                      .toList();
+
                   return PowerHistoryChart(
-                    height: 165,
-                    points: pts,
+                    height: 190,
+                    points: actualPts.length >= 2 ? actualPts : predPts,
+                    secondaryPoints: actualPts.length >= 2 ? predPts : null,
+                    primaryLabel: actualPts.length >= 2
+                        ? 'Measured (W)'
+                        : 'Modeled Forecast (W)',
+                    secondaryLabel: actualPts.length >= 2
+                        ? 'Expected Model (W)'
+                        : null,
                     unit: 'W',
                     lineColor: AppColors.solar,
+                    secondaryColor: AppColors.teal,
                     minFloor: 0,
-                    minSpan: 40,
+                    minSpan: 60,
+                    maxContinuousGap: const Duration(minutes: 20),
+                    enableZoom: true,
                   );
                 },
                 loading: () => const SizedBox(
                   height: 120,
-                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                  child: Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 ),
                 error: (_, __) => Text(
                   'Unable to load solar chart buckets.',
@@ -248,64 +425,258 @@ class SolarPerformanceScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 14),
 
-        // ─── Array Orientation & Capacity Tuning ─────────────────
+        // ─── Site, Orientation & Loss Configuration ──────────────
         FlatCard(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'ARRAY CONFIGURATION',
-                style: GoogleFonts.inter(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.1,
-                  color: AppColors.textMuted,
+              InkWell(
+                onTap: () => setState(() => _configExpanded = !_configExpanded),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'SITE & PANEL MODEL CONFIG',
+                          style: GoogleFonts.inter(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.1,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          site.hasVerifiedOrientation
+                              ? 'Tilt ${site.panelTiltDegrees!.round()}° · Azimuth ${site.panelAzimuthDegrees!.round()}° · Loss ${(site.systemLossesFraction * 100).round()}%'
+                              : 'Orientation unverified (using GHI) · Loss ${(site.systemLossesFraction * 100).round()}%',
+                          style: GoogleFonts.inter(
+                            fontSize: 11.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Icon(
+                      _configExpanded
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      color: AppColors.textMuted,
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Orientation / Tilt Derate',
+              if (_configExpanded) ...[
+                const SizedBox(height: 14),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    'Specify panel tilt & azimuth',
                     style: GoogleFonts.inter(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: AppColors.textPrimary,
                     ),
                   ),
-                  Text(
-                    '${(config.panelTiltEfficiency * 100).round()}%',
-                    style: GoogleFonts.jetBrainsMono(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.solar,
+                  subtitle: Text(
+                    site.hasVerifiedOrientation
+                        ? 'Computing Plane-of-Array (POA) transposed irradiance'
+                        : 'Unverified orientation: do not assume tilt/direction',
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      color: AppColors.textMuted,
                     ),
                   ),
-                ],
-              ),
-              Slider(
-                value: config.panelTiltEfficiency.clamp(0.5, 1.0),
-                min: 0.5,
-                max: 1.0,
-                divisions: 10,
-                onChanged: (v) {
-                  HapticFeedback.selectionClick();
-                  ref
-                      .read(batteryConfigProvider.notifier)
-                      .setPanelTiltEfficiency(v);
-                },
-              ),
-              Text(
-                'Rated Array: ${config.ratedSolarWp.round()} Wp (Vmp ${config.solarVmp.round()}V, Voc ${config.solarMaxVoltage.round()}V, Imp ${config.solarImp.round()}A). Adjust orientation factor if panels face East/West or sit flat.',
-                style: GoogleFonts.inter(
-                  fontSize: 11.5,
-                  color: AppColors.textMuted,
-                  height: 1.4,
+                  value: site.hasVerifiedOrientation,
+                  onChanged: (enabled) {
+                    if (enabled) {
+                      ref
+                          .read(solarSiteProvider.notifier)
+                          .updateSite(
+                            site.copyWith(
+                              panelTiltDegrees: site.panelTiltDegrees ?? 12.0,
+                              panelAzimuthDegrees:
+                                  site.panelAzimuthDegrees ?? 180.0,
+                            ),
+                          );
+                    } else {
+                      ref
+                          .read(solarSiteProvider.notifier)
+                          .updateSite(
+                            site.copyWith(clearTilt: true, clearAzimuth: true),
+                          );
+                    }
+                  },
                 ),
-              ),
+                if (site.hasVerifiedOrientation) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Panel Tilt (degrees)',
+                        style: GoogleFonts.inter(fontSize: 12),
+                      ),
+                      Text(
+                        '${site.panelTiltDegrees!.round()}°',
+                        style: GoogleFonts.jetBrainsMono(
+                          fontSize: 12,
+                          color: AppColors.solar,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: site.panelTiltDegrees!.clamp(0.0, 60.0),
+                    min: 0,
+                    max: 60,
+                    divisions: 30,
+                    onChanged: (v) => ref
+                        .read(solarSiteProvider.notifier)
+                        .updateSite(site.copyWith(panelTiltDegrees: v)),
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Compass Azimuth (180°=South)',
+                        style: GoogleFonts.inter(fontSize: 12),
+                      ),
+                      Text(
+                        '${site.panelAzimuthDegrees!.round()}°',
+                        style: GoogleFonts.jetBrainsMono(
+                          fontSize: 12,
+                          color: AppColors.solar,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: site.panelAzimuthDegrees!.clamp(0.0, 360.0),
+                    min: 0,
+                    max: 360,
+                    divisions: 36,
+                    onChanged: (v) => ref
+                        .read(solarSiteProvider.notifier)
+                        .updateSite(site.copyWith(panelAzimuthDegrees: v)),
+                  ),
+                ],
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'System Losses (NOVA-40 / wiring / dust)',
+                      style: GoogleFonts.inter(fontSize: 12),
+                    ),
+                    Text(
+                      '${(site.systemLossesFraction * 100).round()}%',
+                      style: GoogleFonts.jetBrainsMono(
+                        fontSize: 12,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ],
+                ),
+                Slider(
+                  value: site.systemLossesFraction.clamp(0.05, 0.35),
+                  min: 0.05,
+                  max: 0.35,
+                  divisions: 30,
+                  onChanged: (v) => ref
+                      .read(solarSiteProvider.notifier)
+                      .updateSite(site.copyWith(systemLossesFraction: v)),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      ref
+                          .read(solarSiteProvider.notifier)
+                          .resetToNooradiDefaults();
+                    },
+                    icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                    label: const Text('Reset to Nooradi (360 Wp)'),
+                  ),
+                ),
+              ],
             ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TagBadge extends StatelessWidget {
+  final String label;
+  final Color color;
+  const _TagBadge({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        label,
+        style: GoogleFonts.jetBrainsMono(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactMetric extends StatelessWidget {
+  final String label;
+  final String value;
+  final String sub;
+
+  const _CompactMetric({
+    required this.label,
+    required this.value,
+    required this.sub,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            color: AppColors.textMuted,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.jetBrainsMono(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: AppColors.textPrimary,
+          ),
+        ),
+        Text(
+          sub,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.inter(
+            fontSize: 10,
+            color: AppColors.textSecondary,
           ),
         ),
       ],

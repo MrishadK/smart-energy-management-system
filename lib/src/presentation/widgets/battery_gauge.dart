@@ -90,7 +90,9 @@ class _BatteryGaugeState extends State<BatteryGauge>
               AnimatedBuilder(
                 animation: _animation,
                 builder: (context, child) {
-                  final animSoc = _previousSoc + (widget.soc - _previousSoc) * _animation.value;
+                  final animSoc =
+                      _previousSoc +
+                      (widget.soc - _previousSoc) * _animation.value;
                   return Text(
                     '${(animSoc * 100).toStringAsFixed(0)}%',
                     style: GoogleFonts.jetBrainsMono(
@@ -104,7 +106,10 @@ class _BatteryGaugeState extends State<BatteryGauge>
               ),
               const SizedBox(height: 4),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.secondarySurface,
                   borderRadius: BorderRadius.circular(8),
@@ -190,7 +195,10 @@ class _BatteryGaugePainter extends CustomPainter {
     );
 
     // Animated SoC
-    final animSoc = (previousSoc + (soc - previousSoc) * animation.value).clamp(0.0, 1.0);
+    final animSoc = (previousSoc + (soc - previousSoc) * animation.value).clamp(
+      0.0,
+      1.0,
+    );
     final sweepAngle = totalSweep * animSoc;
 
     if (sweepAngle > 0) {
@@ -215,13 +223,7 @@ class _BatteryGaugePainter extends CustomPainter {
         ..strokeWidth = 16
         ..strokeCap = StrokeCap.round;
 
-      canvas.drawArc(
-        rect,
-        startAngle,
-        sweepAngle,
-        false,
-        fgPaint,
-      );
+      canvas.drawArc(rect, startAngle, sweepAngle, false, fgPaint);
 
       // Outer Glow arc
       final glowPaint = Paint()
@@ -229,13 +231,7 @@ class _BatteryGaugePainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 28
         ..strokeCap = StrokeCap.round;
-      canvas.drawArc(
-        rect,
-        startAngle,
-        sweepAngle,
-        false,
-        glowPaint,
-      );
+      canvas.drawArc(rect, startAngle, sweepAngle, false, glowPaint);
 
       // End cursor indicator dot
       final endAngle = startAngle + sweepAngle;
@@ -261,19 +257,48 @@ class _BatteryGaugePainter extends CustomPainter {
 
     // Draw tick marks at key levels
     _drawTick(canvas, center, radius, startAngle, totalSweep, 0.0, borderColor);
-    _drawTick(canvas, center, radius, startAngle, totalSweep, 0.25, borderColor);
+    _drawTick(
+      canvas,
+      center,
+      radius,
+      startAngle,
+      totalSweep,
+      0.25,
+      borderColor,
+    );
     _drawTick(canvas, center, radius, startAngle, totalSweep, 0.5, borderColor);
-    _drawTick(canvas, center, radius, startAngle, totalSweep, 0.75, borderColor);
+    _drawTick(
+      canvas,
+      center,
+      radius,
+      startAngle,
+      totalSweep,
+      0.75,
+      borderColor,
+    );
     _drawTick(canvas, center, radius, startAngle, totalSweep, 1.0, borderColor);
   }
 
-  void _drawTick(Canvas canvas, Offset center, double radius, double startAngle,
-      double totalSweep, double fraction, Color color) {
+  void _drawTick(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    double startAngle,
+    double totalSweep,
+    double fraction,
+    Color color,
+  ) {
     final angle = startAngle + totalSweep * fraction;
     final outerR = radius + 12;
     final innerR = radius + 6;
-    final outer = Offset(center.dx + outerR * math.cos(angle), center.dy + outerR * math.sin(angle));
-    final inner = Offset(center.dx + innerR * math.cos(angle), center.dy + innerR * math.sin(angle));
+    final outer = Offset(
+      center.dx + outerR * math.cos(angle),
+      center.dy + outerR * math.sin(angle),
+    );
+    final inner = Offset(
+      center.dx + innerR * math.cos(angle),
+      center.dy + innerR * math.sin(angle),
+    );
     canvas.drawLine(
       inner,
       outer,

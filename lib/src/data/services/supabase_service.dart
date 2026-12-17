@@ -8,7 +8,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../domain/models/solar_telemetry.dart';
 import '../../domain/services/energy_integrator.dart';
+import '../../domain/services/kseb_tariff_engine.dart';
 import '../providers/battery_config_provider.dart';
+import '../providers/ota_session_provider.dart';
 import 'auth_service.dart';
 import 'mqtt_service.dart';
 
@@ -19,8 +21,8 @@ final activeDeviceIdProvider = FutureProvider<String?>((ref) async {
 });
 
 enum DataRefreshRate {
-  live(1, 'Live Stream (MQTT + 60s Sync)'),
-  standard(15, 'Standard (15s)'),
+  live(1, 'Live Stream (MQTT + Realtime)'),
+  standard(5, 'Standard (5s)'),
   eco(30, 'Eco Mode (30s)');
 
   final int seconds;
@@ -55,8 +57,8 @@ class DataRefreshRateNotifier extends Notifier<DataRefreshRate> {
 
 final dataRefreshRateProvider =
     NotifierProvider<DataRefreshRateNotifier, DataRefreshRate>(() {
-  return DataRefreshRateNotifier();
-});
+      return DataRefreshRateNotifier();
+    });
 
 /// User-adjustable AC voltage cutoff (default 230 V) separating Inverter
 /// output (< threshold) from KSEB utility grid bypass (>= threshold).
@@ -87,8 +89,8 @@ class GridVoltageThresholdNotifier extends Notifier<double> {
 
 final gridVoltageThresholdProvider =
     NotifierProvider<GridVoltageThresholdNotifier, double>(
-  GridVoltageThresholdNotifier.new,
-);
+      GridVoltageThresholdNotifier.new,
+    );
 
 /// Supabase REST synchronization health snapshot.
 class SupabaseSyncHealth {
@@ -120,8 +122,8 @@ class MqttHealthStateNotifier extends Notifier<MqttHealthSnapshot> {
 
 final mqttHealthProvider =
     NotifierProvider<MqttHealthStateNotifier, MqttHealthSnapshot>(
-  MqttHealthStateNotifier.new,
-);
+      MqttHealthStateNotifier.new,
+    );
 
 class SupabaseHealthNotifier extends Notifier<SupabaseSyncHealth> {
   @override
@@ -131,8 +133,40 @@ class SupabaseHealthNotifier extends Notifier<SupabaseSyncHealth> {
 
 final supabaseSyncHealthProvider =
     NotifierProvider<SupabaseHealthNotifier, SupabaseSyncHealth>(
-  SupabaseHealthNotifier.new,
-);
+      SupabaseHealthNotifier.new,
+    );
+
+/// Supabase Realtime Postgres INSERT subscription health snapshot.
+class RealtimeHealthSnapshot {
+  final bool subscribed;
+  final DateTime? lastEventAt;
+  final int reconnectCount;
+  final String statusLabel;
+
+  const RealtimeHealthSnapshot({
+    this.subscribed = false,
+    this.lastEventAt,
+    this.reconnectCount = 0,
+    this.statusLabel = 'Initializing',
+  });
+
+  bool isFreshAt([DateTime? nowUtc, int thresholdSeconds = 14]) {
+    if (!subscribed || lastEventAt == null) return false;
+    final now = nowUtc ?? DateTime.now().toUtc();
+    return now.difference(lastEventAt!.toUtc()).inSeconds < thresholdSeconds;
+  }
+}
+
+class RealtimeHealthNotifier extends Notifier<RealtimeHealthSnapshot> {
+  @override
+  RealtimeHealthSnapshot build() => const RealtimeHealthSnapshot();
+  void setHealth(RealtimeHealthSnapshot next) => state = next;
+}
+
+final realtimeHealthProvider =
+    NotifierProvider<RealtimeHealthNotifier, RealtimeHealthSnapshot>(
+      RealtimeHealthNotifier.new,
+    );
 
 /// Coordinated MQTT-primary + Supabase-fallback telemetry service.
 ///
@@ -144,6 +178,11 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
   KeravoltMqttClient? _mqtt;
   Timer? _pollingTimer;
   Timer? _backoffTimer;
+  Timer? _realtimeReconnectTimer;
+  RealtimeChannel? _realtimeChannel;
+  DateTime? _lastRealtimeEvent;
+  int _realtimeReconnects = 0;
+  final List<String> _seenRealtimeKeys = [];
   bool _polling = false;
   bool _foreground = true;
   int _consecutiveHttpFailures = 0;
@@ -162,6 +201,18 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
     await _mqtt?.reconnectNow();
   }
 
+  Future<void> _disposeRealtimeChannel() async {
+    _realtimeReconnectTimer?.cancel();
+    _realtimeReconnectTimer = null;
+    final ch = _realtimeChannel;
+    _realtimeChannel = null;
+    if (ch != null) {
+      try {
+        await Supabase.instance.client.removeChannel(ch);
+      } catch (_) {}
+    }
+  }
+
   Future<void> setAppForeground(bool inForeground) async {
     if (_foreground == inForeground) return;
     _foreground = inForeground;
@@ -169,8 +220,24 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
     if (!inForeground) {
       _pollingTimer?.cancel();
       _backoffTimer?.cancel();
+      unawaited(_disposeRealtimeChannel());
+      ref
+          .read(realtimeHealthProvider.notifier)
+          .setHealth(
+            RealtimeHealthSnapshot(
+              subscribed: false,
+              lastEventAt: _lastRealtimeEvent,
+              reconnectCount: _realtimeReconnects,
+              statusLabel: 'Paused (background)',
+            ),
+          );
     } else {
-      _scheduleCoordinatorTimer(ref.read(dataRefreshRateProvider));
+      final deviceId = ref.read(activeDeviceIdProvider).value;
+      final rate = ref.read(dataRefreshRateProvider);
+      if (deviceId != null && rate != DataRefreshRate.eco) {
+        _subscribeRealtime(deviceId, _generation);
+      }
+      _scheduleCoordinatorTimer(rate);
       unawaited(_fetchFromSupabase(force: true));
     }
   }
@@ -222,6 +289,9 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
       ++_generation;
       _pollingTimer?.cancel();
       _backoffTimer?.cancel();
+      unawaited(_disposeRealtimeChannel());
+      _lastRealtimeEvent = null;
+      _seenRealtimeKeys.clear();
       unawaited(_mqtt?.dispose() ?? Future<void>.value());
       _mqtt = null;
       _polling = false;
@@ -252,7 +322,15 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
     if (generation != _generation) return initialData;
     _pushToBuffer(initialData);
 
-    // 3. Coordinate MQTT primary stream + adaptive Supabase fallback polling
+    // 3. Coordinate primary Supabase Realtime INSERT channel + optional MQTT + bounded REST fallback
+    if (refreshRate != DataRefreshRate.eco) {
+      _subscribeRealtime(deviceId, generation);
+    } else {
+      unawaited(_disposeRealtimeChannel());
+      ref
+          .read(realtimeHealthProvider.notifier)
+          .setHealth(const RealtimeHealthSnapshot(statusLabel: 'Eco mode'));
+    }
     if (refreshRate == DataRefreshRate.live) {
       _mqtt = KeravoltMqttClient(
         getFallbackWifiRssi: () => state.value?.wifiRssi ?? 0,
@@ -262,44 +340,179 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
         },
         onTelemetry: (telemetry) {
           if (generation != _generation) return;
-          _pushToBuffer(telemetry);
-          state = AsyncData(telemetry);
-          unawaited(_writeCached(deviceId, telemetry));
+          _ingestLiveTelemetry(deviceId, telemetry);
         },
       );
       unawaited(_mqtt!.start(deviceId: deviceId));
     } else {
-      ref.read(mqttHealthProvider.notifier).setHealth(const MqttHealthSnapshot());
+      ref
+          .read(mqttHealthProvider.notifier)
+          .setHealth(const MqttHealthSnapshot());
     }
 
     _scheduleCoordinatorTimer(refreshRate);
     return initialData;
   }
 
+  bool _recordAndCheckDedup(Map<String, dynamic> row, SolarTelemetry parsed) {
+    final key =
+        '${row['id'] ?? ""}_${parsed.createdAt?.toUtc().millisecondsSinceEpoch ?? 0}_${parsed.packetSequence ?? ""}';
+    if (_seenRealtimeKeys.contains(key)) return false;
+    _seenRealtimeKeys.add(key);
+    if (_seenRealtimeKeys.length > 120) {
+      _seenRealtimeKeys.removeRange(0, _seenRealtimeKeys.length - 120);
+    }
+    return true;
+  }
+
+  void _ingestLiveTelemetry(String deviceId, SolarTelemetry incoming) {
+    if (!incoming.hasAnyReading) return;
+    _pushToBuffer(incoming);
+    final current = state.value;
+    if (current != null &&
+        current.createdAt != null &&
+        incoming.createdAt != null &&
+        incoming.createdAt!.isBefore(current.createdAt!)) {
+      return;
+    }
+    state = AsyncData(incoming);
+    unawaited(_writeCached(deviceId, incoming));
+  }
+
+  void _subscribeRealtime(String deviceId, int generation) {
+    if (_realtimeChannel != null || generation != _generation || !_foreground) {
+      return;
+    }
+    try {
+      final channel = Supabase.instance.client.channel(
+        'keravolt_live_$deviceId',
+      );
+      channel
+          .onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'telemetry_data',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'device_id',
+              value: deviceId,
+            ),
+            callback: (payload) {
+              if (generation != _generation) return;
+              final row = payload.newRecord;
+              if (row.isEmpty) return;
+              final telemetry = SolarTelemetry.fromJson(
+                row,
+                transport: 'supabase',
+              );
+              if (!_recordAndCheckDedup(row, telemetry)) return;
+
+              _lastRealtimeEvent = DateTime.now().toUtc();
+              lastStoredAt = telemetry.createdAt;
+              historyError = null;
+              _consecutiveHttpFailures = 0;
+              ref
+                  .read(realtimeHealthProvider.notifier)
+                  .setHealth(
+                    RealtimeHealthSnapshot(
+                      subscribed: true,
+                      lastEventAt: _lastRealtimeEvent,
+                      reconnectCount: _realtimeReconnects,
+                      statusLabel: 'Subscribed (Realtime)',
+                    ),
+                  );
+              ref
+                  .read(supabaseSyncHealthProvider.notifier)
+                  .setHealth(
+                    SupabaseSyncHealth(
+                      lastSuccessAt: DateTime.now(),
+                      lastAttemptAt: DateTime.now(),
+                      consecutiveFailures: 0,
+                      lastLatencyMs: ref
+                          .read(supabaseSyncHealthProvider)
+                          .lastLatencyMs,
+                    ),
+                  );
+
+              final mqttHealthy =
+                  _mqtt?.health.isHealthy == true &&
+                  telemetry.v6Diagnostics?.mqttEnabled == true;
+              if (!mqttHealthy) {
+                _ingestLiveTelemetry(deviceId, telemetry);
+              }
+            },
+          )
+          .subscribe((status, error) {
+            if (generation != _generation) return;
+            if (status == RealtimeSubscribeStatus.subscribed) {
+              ref
+                  .read(realtimeHealthProvider.notifier)
+                  .setHealth(
+                    RealtimeHealthSnapshot(
+                      subscribed: true,
+                      lastEventAt: _lastRealtimeEvent,
+                      reconnectCount: _realtimeReconnects,
+                      statusLabel: 'Subscribed',
+                    ),
+                  );
+            } else if (status == RealtimeSubscribeStatus.timedOut ||
+                status == RealtimeSubscribeStatus.channelError ||
+                status == RealtimeSubscribeStatus.closed) {
+              ref
+                  .read(realtimeHealthProvider.notifier)
+                  .setHealth(
+                    RealtimeHealthSnapshot(
+                      subscribed: false,
+                      lastEventAt: _lastRealtimeEvent,
+                      reconnectCount: _realtimeReconnects,
+                      statusLabel: status == RealtimeSubscribeStatus.timedOut
+                          ? 'Realtime timed out'
+                          : 'Channel reconnecting',
+                    ),
+                  );
+              unawaited(_disposeRealtimeChannel());
+              if (_foreground &&
+                  generation == _generation &&
+                  _realtimeReconnectTimer?.isActive != true) {
+                _realtimeReconnects++;
+                _realtimeReconnectTimer = Timer(const Duration(seconds: 4), () {
+                  if (_foreground && generation == _generation) {
+                    _subscribeRealtime(deviceId, generation);
+                  }
+                });
+              }
+            }
+          });
+      _realtimeChannel = channel;
+    } catch (_) {
+      _realtimeChannel = null;
+    }
+  }
+
   void _scheduleCoordinatorTimer(DataRefreshRate refreshRate) {
     _pollingTimer?.cancel();
     if (!_foreground) return;
 
-    // When MQTT is enabled (live), check only every 15s (and skip HTTP if MQTT is healthy < 60s!)
-    final intervalSeconds = refreshRate == DataRefreshRate.live
-        ? 15
-        : refreshRate.seconds;
-    _pollingTimer = Timer.periodic(
-      Duration(seconds: intervalSeconds),
-      (_) {
-        if (!_foreground) return;
-        final mqttHealthy = _mqtt?.health.isHealthy == true;
-        if (refreshRate == DataRefreshRate.live && mqttHealthy) {
-          // Only do a gentle 60s Supabase sync check while MQTT is healthy
-          final lastSync = ref.read(supabaseSyncHealthProvider).lastSuccessAt;
-          if (lastSync != null &&
-              DateTime.now().difference(lastSync).inSeconds < 60) {
-            return;
-          }
-        }
-        unawaited(_fetchFromSupabase());
-      },
-    );
+    final intervalSeconds = math.max(5, refreshRate.seconds);
+    _pollingTimer = Timer.periodic(Duration(seconds: intervalSeconds), (_) {
+      if (!_foreground) return;
+      final mqttHealthy =
+          _mqtt?.health.isHealthy == true &&
+          state.value?.v6Diagnostics?.mqttEnabled == true;
+      final realtimeHealthy =
+          _lastRealtimeEvent != null &&
+          DateTime.now().toUtc().difference(_lastRealtimeEvent!).inSeconds < 14;
+
+      if (refreshRate != DataRefreshRate.eco &&
+          (mqttHealthy || realtimeHealthy)) {
+        return;
+      }
+      if (refreshRate != DataRefreshRate.eco && _realtimeChannel == null) {
+        final devId = ref.read(activeDeviceIdProvider).value;
+        if (devId != null) _subscribeRealtime(devId, _generation);
+      }
+      unawaited(_fetchFromSupabase());
+    });
   }
 
   Future<SolarTelemetry> _fetchFromSupabaseInitial({
@@ -317,7 +530,9 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
           .timeout(const Duration(seconds: 8));
 
       final latency = DateTime.now().difference(started).inMilliseconds;
-      ref.read(supabaseSyncHealthProvider.notifier).setHealth(
+      ref
+          .read(supabaseSyncHealthProvider.notifier)
+          .setHealth(
             SupabaseSyncHealth(
               lastSuccessAt: DateTime.now(),
               lastAttemptAt: started,
@@ -327,7 +542,10 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
           );
 
       if (data.isEmpty) return fallback ?? const SolarTelemetry();
-      final reading = SolarTelemetry.fromJson(data.first, transport: 'supabase');
+      final reading = SolarTelemetry.fromJson(
+        data.first,
+        transport: 'supabase',
+      );
       lastStoredAt = reading.createdAt;
       historyError = null;
       _consecutiveHttpFailures = 0;
@@ -336,7 +554,9 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
     } catch (e) {
       _consecutiveHttpFailures++;
       historyError = 'Sync delayed';
-      ref.read(supabaseSyncHealthProvider.notifier).setHealth(
+      ref
+          .read(supabaseSyncHealthProvider.notifier)
+          .setHealth(
             SupabaseSyncHealth(
               lastSuccessAt: ref.read(supabaseSyncHealthProvider).lastSuccessAt,
               lastAttemptAt: started,
@@ -371,7 +591,9 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
       _consecutiveHttpFailures = 0;
       historyError = null;
 
-      ref.read(supabaseSyncHealthProvider.notifier).setHealth(
+      ref
+          .read(supabaseSyncHealthProvider.notifier)
+          .setHealth(
             SupabaseSyncHealth(
               lastSuccessAt: DateTime.now(),
               lastAttemptAt: started,
@@ -381,11 +603,14 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
           );
 
       if (data.isNotEmpty) {
-        final telemetry =
-            SolarTelemetry.fromJson(data.first, transport: 'supabase');
+        final telemetry = SolarTelemetry.fromJson(
+          data.first,
+          transport: 'supabase',
+        );
         lastStoredAt = telemetry.createdAt;
 
-        final mqttHealthy = _mqtt?.health.isHealthy == true &&
+        final mqttHealthy =
+            _mqtt?.health.isHealthy == true &&
             ref.read(dataRefreshRateProvider) == DataRefreshRate.live;
 
         if (mqttHealthy && state.hasValue) {
@@ -402,9 +627,13 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
       if (generation == _generation) {
         _consecutiveHttpFailures++;
         historyError = 'Cloud sync delayed';
-        ref.read(supabaseSyncHealthProvider.notifier).setHealth(
+        ref
+            .read(supabaseSyncHealthProvider.notifier)
+            .setHealth(
               SupabaseSyncHealth(
-                lastSuccessAt: ref.read(supabaseSyncHealthProvider).lastSuccessAt,
+                lastSuccessAt: ref
+                    .read(supabaseSyncHealthProvider)
+                    .lastSuccessAt,
                 lastAttemptAt: started,
                 consecutiveFailures: _consecutiveHttpFailures,
                 lastError: 'Cloud sync failed',
@@ -444,6 +673,14 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
   }
 
   Future<void> sendRelayCommand(bool isActive) async {
+    final otaBusy =
+        ref.read(otaSessionProvider).isBusy ||
+        (state.value?.v6Diagnostics?.bleOtaActive == true);
+    if (otaBusy) {
+      throw Exception(
+        'Relay commands are blocked while a firmware OTA update is in progress.',
+      );
+    }
     final isLive = state.value?.isFresh ?? false;
     final deviceId = await ref.read(activeDeviceIdProvider.future);
     if (deviceId == null) throw Exception('No active device found.');
@@ -504,8 +741,8 @@ class SupabaseService extends AsyncNotifier<SolarTelemetry> {
 
 final supabaseServiceProvider =
     AsyncNotifierProvider<SupabaseService, SolarTelemetry>(() {
-  return SupabaseService();
-});
+      return SupabaseService();
+    });
 
 final isLiveProvider = Provider<bool>((ref) {
   final telemetryAsync = ref.watch(supabaseServiceProvider);
@@ -521,67 +758,52 @@ class ConnectionStatusNotifier extends Notifier<ConnectionStatus> {
 
 final supabaseConnectionStatusProvider =
     NotifierProvider<ConnectionStatusNotifier, ConnectionStatus>(() {
-  return ConnectionStatusNotifier();
-});
+      return ConnectionStatusNotifier();
+    });
 
 // ─── Relay Command Lifecycle Controller (Phase 3.10) ────────────────────────
 
 class RelayCommandNotifier extends Notifier<RelayCommandState> {
-  Timer? _timeoutTimer;
-
   @override
-  RelayCommandState build() {
-    ref.onDispose(() => _timeoutTimer?.cancel());
-    return const RelayCommandState();
-  }
+  RelayCommandState build() => const RelayCommandState();
 
   void startRequested({
     required String commandId,
     required int targetCmd,
     required String transport,
   }) {
-    _timeoutTimer?.cancel();
     state = RelayCommandState(
       commandId: commandId,
       targetCmd: targetCmd,
       phase: RelayCommandPhase.requested,
       transport: transport,
-      message: 'Command requested...',
+      message: 'Sending command...',
       updatedAt: DateTime.now(),
     );
   }
 
   void markPending({String? message}) {
     if (state.phase == RelayCommandPhase.idle) return;
-    _timeoutTimer?.cancel();
     state = RelayCommandState(
       commandId: state.commandId,
       targetCmd: state.targetCmd,
       phase: RelayCommandPhase.pending,
       transport: state.transport,
-      message: message ?? 'Sent · waiting for ESP32 confirmation...',
+      message: message ?? 'Command sent · awaiting reported hardware state',
       updatedAt: DateTime.now(),
     );
-    _timeoutTimer = Timer(const Duration(seconds: 18), () {
-      if (state.isInFlight) {
-        state = RelayCommandState(
-          commandId: state.commandId,
-          targetCmd: state.targetCmd,
-          phase: RelayCommandPhase.timedOut,
-          transport: state.transport,
-          message:
-              'Timed out waiting for hardware confirmation. Physical relay state did not verify within 18s.',
-          updatedAt: DateTime.now(),
-        );
-      }
-    });
   }
 
   void observeTelemetry(SolarTelemetry t) {
-    if (!state.isInFlight || state.targetCmd == null) return;
+    if ((state.phase != RelayCommandPhase.pending &&
+            state.phase != RelayCommandPhase.acknowledged) ||
+        state.targetCmd == null) {
+      return;
+    }
     if (!t.isFresh) return;
 
-    final matchesRevision = state.commandId != null &&
+    final matchesRevision =
+        state.commandId != null &&
         t.ackRevision != null &&
         t.ackRevision == state.commandId;
     if (matchesRevision && state.phase == RelayCommandPhase.pending) {
@@ -611,7 +833,6 @@ class RelayCommandNotifier extends Notifier<RelayCommandState> {
     }
 
     if (confirmed) {
-      _timeoutTimer?.cancel();
       state = RelayCommandState(
         commandId: state.commandId,
         targetCmd: state.targetCmd,
@@ -620,15 +841,14 @@ class RelayCommandNotifier extends Notifier<RelayCommandState> {
         message: state.targetCmd == 2
             ? 'Applied · Auto mode active on gateway'
             : state.targetCmd == 1
-                ? 'Applied · Grid relay ON confirmed'
-                : 'Applied · Grid relay OFF confirmed',
+            ? 'Applied · Grid relay ON confirmed'
+            : 'Applied · Grid relay OFF confirmed',
         updatedAt: DateTime.now(),
       );
     }
   }
 
   void markFailed(String error) {
-    _timeoutTimer?.cancel();
     state = RelayCommandState(
       commandId: state.commandId,
       targetCmd: state.targetCmd,
@@ -640,15 +860,14 @@ class RelayCommandNotifier extends Notifier<RelayCommandState> {
   }
 
   void reset() {
-    _timeoutTimer?.cancel();
     state = const RelayCommandState();
   }
 }
 
 final relayCommandProvider =
     NotifierProvider<RelayCommandNotifier, RelayCommandState>(
-  RelayCommandNotifier.new,
-);
+      RelayCommandNotifier.new,
+    );
 
 // ─── Recent History & Time-Bucketed Charts (Phase 2.3 & 2.4) ─────────────────
 
@@ -660,10 +879,7 @@ final telemetryHistoryProvider = FutureProvider<List<SolarTelemetry>>((
   final deviceId = await ref.watch(activeDeviceIdProvider.future);
   if (deviceId == null) return [];
 
-  final timer = Timer(
-    const Duration(seconds: 20),
-    () => ref.invalidateSelf(),
-  );
+  final timer = Timer(const Duration(seconds: 10), () => ref.invalidateSelf());
   ref.onDispose(() => timer.cancel());
 
   final service = ref.read(supabaseServiceProvider.notifier);
@@ -762,7 +978,8 @@ Future<List<SolarTelemetry>> _fetchIncrementalWindowRows({
 
   final existing = _chartRawCache[cacheKey];
   if (existing != null &&
-      DateTime.now().difference(existing.fetchedAt) < const Duration(seconds: 18)) {
+      DateTime.now().difference(existing.fetchedAt) <
+          const Duration(seconds: 8)) {
     return existing.rows;
   }
 
@@ -780,7 +997,9 @@ Future<List<SolarTelemetry>> _fetchIncrementalWindowRows({
       if (existing != null &&
           existing.rows.isNotEmpty &&
           existing.rows.last.createdAt != null) {
-        final tailSince = existing.rows.last.createdAt!.toUtc().toIso8601String();
+        final tailSince = existing.rows.last.createdAt!
+            .toUtc()
+            .toIso8601String();
         final newRows = await Supabase.instance.client
             .from('telemetry_data')
             .select(cols)
@@ -793,7 +1012,8 @@ Future<List<SolarTelemetry>> _fetchIncrementalWindowRows({
 
         merged = [
           ...existing.rows.where(
-            (r) => r.createdAt != null && !r.createdAt!.toUtc().isBefore(fromDate),
+            (r) =>
+                r.createdAt != null && !r.createdAt!.toUtc().isBefore(fromDate),
           ),
           for (final r in newRows)
             SolarTelemetry.fromJson(r, transport: 'supabase'),
@@ -929,7 +1149,7 @@ final chartBucketsProvider =
       if (deviceId == null) return [];
 
       final timer = Timer(
-        const Duration(seconds: 20),
+        const Duration(seconds: 10),
         () => ref.invalidateSelf(),
       );
       ref.onDispose(() => timer.cancel());
@@ -940,17 +1160,19 @@ final chartBucketsProvider =
 
       // 1. Try server-side bucket aggregation RPC first
       try {
-        final rpcRows = await Supabase.instance.client.rpc(
-          'get_telemetry_buckets',
-          params: {
-            'p_device_id': deviceId,
-            'p_from': fromUtc.toIso8601String(),
-            'p_to': nowUtc.toIso8601String(),
-            'p_bucket_seconds': bucketSec,
-            'p_kseb_threshold': ksebThreshold,
-            'p_max_gap_seconds': config.maxIntegrationGapSeconds,
-          },
-        ).timeout(const Duration(seconds: 8));
+        final rpcRows = await Supabase.instance.client
+            .rpc(
+              'get_telemetry_buckets',
+              params: {
+                'p_device_id': deviceId,
+                'p_from': fromUtc.toIso8601String(),
+                'p_to': nowUtc.toIso8601String(),
+                'p_bucket_seconds': bucketSec,
+                'p_kseb_threshold': ksebThreshold,
+                'p_max_gap_seconds': config.maxIntegrationGapSeconds,
+              },
+            )
+            .timeout(const Duration(seconds: 8));
 
         if (rpcRows is List && rpcRows.isNotEmpty) {
           return rpcRows.map((row) {
@@ -1003,11 +1225,72 @@ final chartHistoryProvider =
       ref,
       duration,
     ) async {
+      final deviceId = await ref.watch(activeDeviceIdProvider.future);
+      final ksebThreshold = ref.watch(gridVoltageThresholdProvider);
+      final config =
+          ref.watch(batteryConfigProvider).value ?? const BatteryConfig();
+      if (deviceId != null) {
+        try {
+          final bucketSec = bucketSecondsForWindow(duration);
+          final nowUtc = DateTime.now().toUtc();
+          final fromUtc = nowUtc.subtract(duration);
+          final rpcRows = await Supabase.instance.client
+              .rpc(
+                'get_telemetry_buckets_v2',
+                params: {
+                  'p_device_id': deviceId,
+                  'p_from': fromUtc.toIso8601String(),
+                  'p_to': nowUtc.toIso8601String(),
+                  'p_bucket_seconds': bucketSec,
+                  'p_kseb_threshold': ksebThreshold,
+                  'p_max_gap_seconds': config.maxIntegrationGapSeconds,
+                },
+              )
+              .timeout(const Duration(seconds: 8));
+
+          if (rpcRows is List && rpcRows.isNotEmpty) {
+            return rpcRows.map((row) {
+              final m = Map<String, dynamic>.from(row as Map);
+              final sAvgW = (m['solar_avg_w'] as num?)?.toDouble();
+              final sAvgV = (m['solar_avg_v'] as num?)?.toDouble();
+              final sAvgI = (m['solar_avg_i'] as num?)?.toDouble();
+              final bAvgV = (m['battery_avg_v'] as num?)?.toDouble();
+              final gAvgV = (m['grid_avg_v'] as num?)?.toDouble();
+              final gAvgI = (m['grid_avg_i'] as num?)?.toDouble();
+              final acAvgW = (m['ac_avg_w'] as num?)?.toDouble();
+              final gAvgHz = (m['grid_avg_hz'] as num?)?.toDouble();
+              final gAvgPf = (m['grid_avg_pf'] as num?)?.toDouble();
+              return SolarTelemetry(
+                solarVoltage: sAvgV ?? 0.0,
+                solarCurrent: sAvgI ?? 0.0,
+                solarPower: sAvgW ?? 0.0,
+                solarVoltageValid: sAvgV != null,
+                solarCurrentValid: sAvgI != null || sAvgW != null,
+                solarValid: sAvgV != null || sAvgW != null,
+                batteryVoltage: bAvgV ?? 0.0,
+                batteryVoltageValid: bAvgV != null && bAvgV > 0.5,
+                gridVoltage: gAvgV ?? 0.0,
+                gridCurrent: gAvgI ?? 0.0,
+                gridPower: acAvgW ?? 0.0,
+                gridFrequency: gAvgHz ?? 0.0,
+                gridPowerFactor: gAvgPf,
+                gridPowerFactorValid: gAvgPf != null,
+                gridAvailable: gAvgV != null && gAvgV > 5.0,
+                gridValid: gAvgV != null || acAvgW != null,
+                gridActivePowerMeasured: acAvgW != null,
+                wifiRssi: (m['wifi_rssi_avg'] as num?)?.round() ?? 0,
+                createdAt: DateTime.parse(m['bucket_start'].toString()).toUtc(),
+              );
+            }).toList();
+          }
+        } catch (_) {}
+      }
+
       final buckets = await ref.watch(chartBucketsProvider(duration).future);
       return buckets
           .map(
             (b) => SolarTelemetry(
-              solarVoltage: b.solarAvgW > 0 ? 40.0 : 0.0,
+              solarVoltage: 0.0,
               solarPower: b.solarAvgW,
               batteryVoltage: b.batteryAvgV,
               batteryVoltageValid: b.batteryAvgV > 0.5,
@@ -1017,6 +1300,8 @@ final chartHistoryProvider =
               gridAvailable: b.gridAvgV > 5.0,
               gridValid: true,
               gridActivePowerMeasured: true,
+              solarVoltageValid: false,
+              solarCurrentValid: true,
               solarValid: true,
               createdAt: b.timestamp,
             ),
@@ -1107,29 +1392,29 @@ class AnalyticsSummary {
 }
 
 (DateTime fromUtc, DateTime toUtc) _periodWindowUtc(AnalyticsPeriod period) {
-  final nowLocal = DateTime.now();
-  final toUtc = nowLocal.toUtc();
-  final DateTime fromLocal;
+  final toUtc = DateTime.now().toUtc();
+  final nowIst = toUtc.add(KsebTodPeriod.istOffset);
+  final DateTime fromIst;
 
   switch (period) {
     case AnalyticsPeriod.day:
-      fromLocal = DateTime(nowLocal.year, nowLocal.month, nowLocal.day);
+      fromIst = DateTime.utc(nowIst.year, nowIst.month, nowIst.day);
       break;
     case AnalyticsPeriod.week:
-      final mon = nowLocal.subtract(Duration(days: nowLocal.weekday - 1));
-      fromLocal = DateTime(mon.year, mon.month, mon.day);
+      final mon = nowIst.subtract(Duration(days: nowIst.weekday - 1));
+      fromIst = DateTime.utc(mon.year, mon.month, mon.day);
       break;
     case AnalyticsPeriod.month:
-      fromLocal = DateTime(nowLocal.year, nowLocal.month, 1);
+      fromIst = DateTime.utc(nowIst.year, nowIst.month, 1);
       break;
     case AnalyticsPeriod.year:
-      fromLocal = DateTime(nowLocal.year, 1, 1);
+      fromIst = DateTime.utc(nowIst.year, 1, 1);
       break;
     case AnalyticsPeriod.lifetime:
-      fromLocal = DateTime(2020, 1, 1);
+      fromIst = DateTime.utc(2020, 1, 1);
       break;
   }
-  return (fromLocal.toUtc(), toUtc);
+  return (fromIst.subtract(KsebTodPeriod.istOffset), toUtc);
 }
 
 final analyticsSummaryProvider =
@@ -1151,20 +1436,28 @@ final analyticsSummaryProvider =
         );
       }
 
+      final refreshTimer = Timer(
+        const Duration(seconds: 20),
+        () => ref.invalidateSelf(),
+      );
+      ref.onDispose(() => refreshTimer.cancel());
+
       final (fromUtc, toUtc) = _periodWindowUtc(period);
 
       // 1. Prefer server-side trapezoidal SQL RPC `get_energy_analytics`
       try {
-        final rpcResult = await Supabase.instance.client.rpc(
-          'get_energy_analytics',
-          params: {
-            'p_device_id': deviceId,
-            'p_from': fromUtc.toIso8601String(),
-            'p_to': toUtc.toIso8601String(),
-            'p_kseb_threshold': ksebThreshold,
-            'p_max_gap_seconds': config.maxIntegrationGapSeconds,
-          },
-        ).timeout(const Duration(seconds: 10));
+        final rpcResult = await Supabase.instance.client
+            .rpc(
+              'get_energy_analytics',
+              params: {
+                'p_device_id': deviceId,
+                'p_from': fromUtc.toIso8601String(),
+                'p_to': toUtc.toIso8601String(),
+                'p_kseb_threshold': ksebThreshold,
+                'p_max_gap_seconds': config.maxIntegrationGapSeconds,
+              },
+            )
+            .timeout(const Duration(seconds: 10));
 
         if (rpcResult != null && rpcResult is Map) {
           final totalReadings =
@@ -1190,8 +1483,7 @@ final analyticsSummaryProvider =
                 (rpcResult['kseb_grid_kwh'] as num?)?.toDouble() ?? 0.0,
             inverterAcKwh:
                 (rpcResult['inverter_ac_kwh'] as num?)?.toDouble() ?? 0.0,
-            acLoadKwh:
-                (rpcResult['ac_total_kwh'] as num?)?.toDouble() ?? 0.0,
+            acLoadKwh: (rpcResult['ac_total_kwh'] as num?)?.toDouble() ?? 0.0,
             solarUptimeHours:
                 (rpcResult['solar_uptime_hours'] as num?)?.toDouble() ?? 0.0,
             peakSolarWatts:
@@ -1200,8 +1492,7 @@ final analyticsSummaryProvider =
                 (rpcResult['peak_kseb_w'] as num?)?.toDouble() ?? 0.0,
             peakInverterWatts:
                 (rpcResult['peak_inverter_w'] as num?)?.toDouble() ?? 0.0,
-            peakGridWatts:
-                (rpcResult['peak_ac_w'] as num?)?.toDouble() ?? 0.0,
+            peakGridWatts: (rpcResult['peak_ac_w'] as num?)?.toDouble() ?? 0.0,
             avgSolarWatts:
                 (rpcResult['avg_solar_w'] as num?)?.toDouble() ?? 0.0,
             avgBatteryVoltage:
@@ -1267,7 +1558,7 @@ final analyticsSummaryProvider =
         final avgBattV = validBatt.isEmpty
             ? 0.0
             : validBatt.map((e) => e.batteryVoltage).reduce((a, b) => a + b) /
-                validBatt.length;
+                  validBatt.length;
 
         return AnalyticsSummary(
           totalProductionKwh: integrated.solarKwh,
@@ -1299,49 +1590,107 @@ final analyticsSummaryProvider =
       }
     });
 
-/// Yesterday's solar summary for historical day-over-day comparison.
-final yesterdaySolarSummaryProvider =
-    FutureProvider<EnergyIntegrationResult>((ref) async {
-      final deviceId = await ref.watch(activeDeviceIdProvider.future);
-      final ksebThreshold = ref.watch(gridVoltageThresholdProvider);
-      final config =
-          ref.watch(batteryConfigProvider).value ?? const BatteryConfig();
-      if (deviceId == null) return const EnergyIntegrationResult.empty();
+/// Yesterday's solar summary for historical day-over-day comparison (explicit IST midnight window).
+final yesterdaySolarSummaryProvider = FutureProvider<EnergyIntegrationResult>((
+  ref,
+) async {
+  final deviceId = await ref.watch(activeDeviceIdProvider.future);
+  final ksebThreshold = ref.watch(gridVoltageThresholdProvider);
+  final config =
+      ref.watch(batteryConfigProvider).value ?? const BatteryConfig();
+  if (deviceId == null) return const EnergyIntegrationResult.empty();
 
-      final now = DateTime.now();
-      final todayStart = DateTime(now.year, now.month, now.day);
-      final yestStart = todayStart.subtract(const Duration(days: 1));
-      final fromUtc = yestStart.toUtc();
-      final toUtc = todayStart.toUtc();
+  final nowIst = DateTime.now().toUtc().add(KsebTodPeriod.istOffset);
+  final todayIstMidnight = DateTime.utc(nowIst.year, nowIst.month, nowIst.day);
+  final yestIstMidnight = todayIstMidnight.subtract(const Duration(days: 1));
+  final fromUtc = yestIstMidnight.subtract(KsebTodPeriod.istOffset);
+  final toUtc = todayIstMidnight.subtract(KsebTodPeriod.istOffset);
 
-      try {
-        final rawRows = <SolarTelemetry>[];
-        for (var offset = 0; offset < 12000; offset += 1000) {
-          final rows = await Supabase.instance.client
-              .from('telemetry_data')
-              .select(
-                'id, created_at, solar_voltage, solar_current, solar_power, battery_voltage, grid_voltage, grid_current, grid_power',
-              )
-              .eq('device_id', deviceId)
-              .gte('created_at', fromUtc.toIso8601String())
-              .lt('created_at', toUtc.toIso8601String())
-              .order('created_at', ascending: true)
-              .order('id', ascending: true)
-              .range(offset, offset + 999)
-              .timeout(const Duration(seconds: 8));
-          for (final r in rows) {
-            rawRows.add(SolarTelemetry.fromJson(r, transport: 'supabase'));
-          }
-          if (rows.length < 1000) break;
-        }
-        return EnergyIntegrator.integrate(
-          rawRows,
-          maxGap: Duration(seconds: config.maxIntegrationGapSeconds),
-          ksebThresholdVolts: ksebThreshold,
-          windowStartUtc: fromUtc,
-          windowEndUtc: toUtc,
+  try {
+    final rpcResult = await Supabase.instance.client
+        .rpc(
+          'get_energy_analytics',
+          params: {
+            'p_device_id': deviceId,
+            'p_from': fromUtc.toIso8601String(),
+            'p_to': toUtc.toIso8601String(),
+            'p_kseb_threshold': ksebThreshold,
+            'p_max_gap_seconds': config.maxIntegrationGapSeconds,
+            'p_tz': 'Asia/Kolkata',
+          },
+        )
+        .timeout(const Duration(seconds: 10));
+
+    if (rpcResult is Map) {
+      final m = Map<String, dynamic>.from(rpcResult);
+      final totalReadings = (m['total_readings'] as num?)?.toInt() ?? 0;
+      if (totalReadings > 0) {
+        return EnergyIntegrationResult(
+          solarKwh: (m['solar_kwh'] as num?)?.toDouble() ?? 0,
+          acTotalKwh: (m['ac_total_kwh'] as num?)?.toDouble() ?? 0,
+          ksebGridKwh: (m['kseb_grid_kwh'] as num?)?.toDouble() ?? 0,
+          inverterAcKwh: (m['inverter_ac_kwh'] as num?)?.toDouble() ?? 0,
+          acNlKwh: (m['ac_nl_kwh'] as num?)?.toDouble() ?? 0,
+          acOpKwh: (m['ac_op_kwh'] as num?)?.toDouble() ?? 0,
+          acPkKwh: (m['ac_pk_kwh'] as num?)?.toDouble() ?? 0,
+          ksebNlKwh: (m['kseb_nl_kwh'] as num?)?.toDouble() ?? 0,
+          ksebOpKwh: (m['kseb_op_kwh'] as num?)?.toDouble() ?? 0,
+          ksebPkKwh: (m['kseb_pk_kwh'] as num?)?.toDouble() ?? 0,
+          solarUptimeHours: (m['solar_uptime_hours'] as num?)?.toDouble() ?? 0,
+          peakSolarWatts: (m['peak_solar_w'] as num?)?.toDouble() ?? 0,
+          avgSolarWatts: (m['avg_solar_w'] as num?)?.toDouble() ?? 0,
+          peakKsebWatts: (m['peak_kseb_w'] as num?)?.toDouble() ?? 0,
+          peakInverterWatts: (m['peak_inverter_w'] as num?)?.toDouble() ?? 0,
+          peakAcWatts: (m['peak_ac_w'] as num?)?.toDouble() ?? 0,
+          avgAcWatts: (m['avg_ac_w'] as num?)?.toDouble() ?? 0,
+          totalInputRecords: totalReadings,
+          validRecords: totalReadings,
+          duplicateTimestamps: 0,
+          invalidTimestampCount: 0,
+          gapCount: (m['gap_count'] as num?)?.toInt() ?? 0,
+          solarValidSamples: totalReadings,
+          acValidSamples: totalReadings,
+          coveredDuration: Duration(
+            seconds: (m['covered_seconds'] as num?)?.round() ?? 0,
+          ),
+          missingDuration: Duration(
+            seconds: (m['missing_seconds'] as num?)?.round() ?? 0,
+          ),
+          expectedDuration: const Duration(hours: 24),
+          coveragePercent: (m['coverage_pct'] as num?)?.toDouble() ?? 0,
         );
-      } catch (_) {
-        return const EnergyIntegrationResult.empty();
       }
-    });
+    }
+  } catch (_) {}
+
+  try {
+    final rawRows = <SolarTelemetry>[];
+    for (var offset = 0; offset < 25000; offset += 1000) {
+      final rows = await Supabase.instance.client
+          .from('telemetry_data')
+          .select(
+            'id, created_at, solar_voltage, solar_current, solar_power, battery_voltage, grid_voltage, grid_current, grid_power',
+          )
+          .eq('device_id', deviceId)
+          .gte('created_at', fromUtc.toIso8601String())
+          .lt('created_at', toUtc.toIso8601String())
+          .order('created_at', ascending: true)
+          .order('id', ascending: true)
+          .range(offset, offset + 999)
+          .timeout(const Duration(seconds: 8));
+      for (final r in rows) {
+        rawRows.add(SolarTelemetry.fromJson(r, transport: 'supabase'));
+      }
+      if (rows.length < 1000) break;
+    }
+    return EnergyIntegrator.integrate(
+      rawRows,
+      maxGap: Duration(seconds: config.maxIntegrationGapSeconds),
+      ksebThresholdVolts: ksebThreshold,
+      windowStartUtc: fromUtc,
+      windowEndUtc: toUtc,
+    );
+  } catch (_) {
+    return const EnergyIntegrationResult.empty();
+  }
+});

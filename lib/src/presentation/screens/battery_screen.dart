@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
 import '../../data/providers/battery_config_provider.dart';
+import '../../data/providers/historical_analytics_provider.dart';
 import '../../data/providers/telemetry_provider.dart';
 import '../../domain/models/solar_telemetry.dart';
 import '../themes/app_theme.dart';
@@ -43,6 +44,7 @@ class BatteryScreen extends ConsumerWidget {
     final hasBattery = socEst.isAvailable;
     final flow = telemetryState.batteryFlow;
     final runtime = telemetryState.runtimePrediction;
+    final todayDayStats = ref.watch(selectedDayAnalyticsProvider).value;
 
     final body = batteryConfigAsync.when(
       data: (battConfig) {
@@ -50,7 +52,8 @@ class BatteryScreen extends ConsumerWidget {
         final measuredV = socEst.rawVoltage ?? telemetry.batteryVoltage;
         final isCritical =
             hasBattery && measuredV <= battConfig.criticalVoltage;
-        final isLow = hasBattery &&
+        final isLow =
+            hasBattery &&
             measuredV > battConfig.criticalVoltage &&
             measuredV <= battConfig.lowVoltage;
 
@@ -72,16 +75,16 @@ class BatteryScreen extends ConsumerWidget {
               Text(
                 'Battery',
                 style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.textPrimary,
-                    ),
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
+                ),
               ),
               const SizedBox(height: 4),
               Text(
                 'Compensated SoC lookup, Peukert runtime & chemistry configuration',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: AppColors.textMuted,
-                    ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
               ),
               const SizedBox(height: 16),
             ],
@@ -300,20 +303,23 @@ class BatteryScreen extends ConsumerWidget {
                   _DetailDivider(),
                   _DetailRow(
                     label: 'Estimated SoC',
-                    value: hasBattery ? '~${(soc * 100).round()}%' : 'Unavailable',
+                    value: hasBattery
+                        ? '~${(soc * 100).round()}%'
+                        : 'Unavailable',
                     valueColor: glowColor,
                   ),
                   _DetailDivider(),
                   _DetailRow(
                     label: 'Flow State',
                     value: _flowLabel(flow),
-                    valueColor: flow == BatteryFlowState.charging ||
+                    valueColor:
+                        flow == BatteryFlowState.charging ||
                             flow == BatteryFlowState.estimatedCharging
                         ? AppColors.batteryCharge
                         : flow == BatteryFlowState.discharging ||
-                                flow == BatteryFlowState.estimatedDischarging
-                            ? AppColors.batteryDischarge
-                            : AppColors.batteryStandby,
+                              flow == BatteryFlowState.estimatedDischarging
+                        ? AppColors.batteryDischarge
+                        : AppColors.batteryStandby,
                   ),
                   _DetailDivider(),
                   _DetailRow(
@@ -326,12 +332,23 @@ class BatteryScreen extends ConsumerWidget {
                     label: 'Battery Bank',
                     value: battConfig.displayLabel,
                   ),
+                  if (todayDayStats?.batteryMinV != null &&
+                      todayDayStats?.batteryMaxV != null) ...[
+                    _DetailDivider(),
+                    _DetailRow(
+                      label: 'Today Min / Max V',
+                      value:
+                          '${todayDayStats!.batteryMinV!.toStringAsFixed(2)} V / ${todayDayStats.batteryMaxV!.toStringAsFixed(2)} V',
+                      valueColor: AppColors.textPrimary,
+                    ),
+                  ],
                   if (telemetry.createdAt != null) ...[
                     _DetailDivider(),
                     _DetailRow(
                       label: 'Last Updated',
-                      value: DateFormat('MMM d, h:mm:ss a')
-                          .format(telemetry.createdAt!.toLocal()),
+                      value: DateFormat(
+                        'MMM d, h:mm:ss a',
+                      ).format(telemetry.createdAt!.toLocal()),
                       valueColor: AppColors.textSecondary,
                     ),
                   ],
@@ -475,8 +492,8 @@ class _VoltageHealthBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final frac = hasData
         ? ((voltage - config.minVoltage) /
-                (config.maxVoltage - config.minVoltage))
-            .clamp(0.0, 1.0)
+                  (config.maxVoltage - config.minVoltage))
+              .clamp(0.0, 1.0)
         : 0.0;
 
     return Column(
@@ -713,8 +730,9 @@ class _WarningBannerState extends State<_WarningBanner>
     return AnimatedBuilder(
       animation: _pulseController,
       builder: (context, _) {
-        final opacity =
-            widget.urgent ? 0.72 + (_pulseController.value * 0.28) : 1.0;
+        final opacity = widget.urgent
+            ? 0.72 + (_pulseController.value * 0.28)
+            : 1.0;
         return Opacity(
           opacity: opacity,
           child: Container(
@@ -797,8 +815,9 @@ class _BatteryConfigCardState extends ConsumerState<_BatteryConfigCard> {
   void didUpdateWidget(covariant _BatteryConfigCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.config.solarMaxVoltage != widget.config.solarMaxVoltage) {
-      _solarMaxController.text =
-          widget.config.solarMaxVoltage.toStringAsFixed(0);
+      _solarMaxController.text = widget.config.solarMaxVoltage.toStringAsFixed(
+        0,
+      );
     }
     if (oldWidget.config.capacityAh != widget.config.capacityAh) {
       _capacityController.text = widget.config.capacityAh.toStringAsFixed(0);
@@ -825,9 +844,9 @@ class _BatteryConfigCardState extends ConsumerState<_BatteryConfigCard> {
     if (!mounted) return;
     HapticFeedback.selectionClick();
     FocusScope.of(context).unfocus();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Battery setup updated')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Battery setup updated')));
   }
 
   @override
@@ -916,8 +935,9 @@ class _BatteryConfigCardState extends ConsumerState<_BatteryConfigCard> {
                     const SizedBox(height: 6),
                     TextField(
                       controller: _solarMaxController,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       style: GoogleFonts.jetBrainsMono(
                         color: AppColors.textPrimary,
                         fontSize: 14,
@@ -1038,7 +1058,11 @@ class _ErrorCard extends StatelessWidget {
           const SizedBox(height: 16),
           OutlinedButton.icon(
             onPressed: onRetry,
-            icon: Icon(Icons.refresh_rounded, size: 18, color: AppColors.primary),
+            icon: Icon(
+              Icons.refresh_rounded,
+              size: 18,
+              color: AppColors.primary,
+            ),
             label: Text(
               'Retry',
               style: GoogleFonts.inter(

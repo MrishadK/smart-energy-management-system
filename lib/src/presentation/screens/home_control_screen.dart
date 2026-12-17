@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../data/providers/ota_session_provider.dart';
 import '../../data/services/home_ble_service.dart';
 import '../../data/services/supabase_service.dart';
 import '../../domain/models/solar_telemetry.dart';
@@ -31,6 +32,18 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
   String? key;
 
   Future<void> request(int cmd, bool viaBle) async {
+    final otaBusy =
+        ref.read(otaSessionProvider).isBusy ||
+        (widget.reading?.v6Diagnostics?.bleOtaActive == true) ||
+        (widget.localReading?.v6Diagnostics?.bleOtaActive == true);
+    if (otaBusy) {
+      ref
+          .read(relayCommandProvider.notifier)
+          .markFailed(
+            'Relay commands are locked while firmware OTA update is running.',
+          );
+      return;
+    }
     final cmdController = ref.read(relayCommandProvider.notifier);
     if (ref.read(relayCommandProvider).isInFlight) return;
 
@@ -42,12 +55,12 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
           cmd == 2
               ? 'Enable Auto Mode?'
               : cmd == 1
-                  ? 'Turn Grid Relay On?'
-                  : 'Turn Grid Relay Off?',
+              ? 'Turn Grid Relay On?'
+              : 'Turn Grid Relay Off?',
           style: GoogleFonts.inter(fontWeight: FontWeight.w800),
         ),
         content: Text(
-          'Only switch the grid relay on verified electrical wiring. Confirmation requires hardware telemetry verification.',
+          'Only switch the grid relay on verified electrical wiring.',
           style: GoogleFonts.inter(color: AppColors.textSecondary),
         ),
         actions: [
@@ -132,7 +145,8 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
         }
         await ch.write(utf8.encode('$key$cmd'), withoutResponse: false);
         cmdController.markPending(
-          message: 'Sent via Bluetooth · waiting for relay state echo...',
+          message:
+              'Command sent via Bluetooth · awaiting reported hardware state',
         );
       } else {
         final payload = <String, dynamic>{
@@ -144,14 +158,14 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
             .from('device_config')
             .update(payload)
             .eq('device_id', homeGatewayId)
-            .select('device_id');
+            .select('device_id')
+            .timeout(const Duration(seconds: 10));
         if (rows.isEmpty) {
           throw StateError('Gateway configuration not found.');
         }
         if (mounted) ref.invalidate(deviceConfigProvider);
         cmdController.markPending(
-          message:
-              'Written to cloud config · awaiting ESP32 physical confirmation...',
+          message: 'Command sent · awaiting reported hardware state',
         );
       }
       HapticFeedback.mediumImpact();
@@ -169,7 +183,7 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
       case RelayCommandPhase.requested:
         return 'Requested';
       case RelayCommandPhase.pending:
-        return 'Pending ESP32';
+        return 'Sent';
       case RelayCommandPhase.acknowledged:
         return 'Acknowledged';
       case RelayCommandPhase.applied:
@@ -190,7 +204,11 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
     final r = viaBle ? local : widget.reading;
     final hasAny = r?.hasAnyReading == true;
     final cmdState = ref.watch(relayCommandProvider);
-    final enabled = !cmdState.isInFlight && (viaBle || widget.cloudLive);
+    final otaSession = ref.watch(otaSessionProvider);
+    final otaActive =
+        otaSession.isBusy || (r?.v6Diagnostics?.bleOtaActive == true);
+    final enabled =
+        !otaActive && !cmdState.isInFlight && (viaBle || widget.cloudLive);
     final mode = hasAny ? r?.autoMode : null;
     final relay = hasAny ? r?.relayStatus : null;
     final ksebThreshold = ref.watch(gridVoltageThresholdProvider);
@@ -211,17 +229,17 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
         Text(
           'Grid Control',
           style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-              ),
+            fontWeight: FontWeight.w800,
+            color: AppColors.textPrimary,
+          ),
         ),
         const SizedBox(height: 4),
         Text(
           'Confirmed hardware state vs command lifecycle (Requested → Applied)',
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: AppColors.textMuted,
-                fontSize: 12.5,
-              ),
+            color: AppColors.textMuted,
+            fontSize: 12.5,
+          ),
         ),
         const SizedBox(height: 18),
 
@@ -234,8 +252,10 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
               Row(
                 children: [
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.secondarySurface,
                       borderRadius: BorderRadius.circular(999),
@@ -248,8 +268,8 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
                           viaBle
                               ? Icons.bluetooth_connected_rounded
                               : widget.cloudLive
-                                  ? Icons.cloud_done_rounded
-                                  : Icons.sync_rounded,
+                              ? Icons.cloud_done_rounded
+                              : Icons.sync_rounded,
                           size: 13,
                           color: (viaBle || widget.cloudLive)
                               ? AppColors.primary
@@ -260,8 +280,8 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
                           viaBle
                               ? 'Bluetooth Direct'
                               : widget.cloudLive
-                                  ? 'Cloud Connected'
-                                  : 'Standby Link',
+                              ? 'Cloud Connected'
+                              : 'Standby Link',
                           style: GoogleFonts.inter(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
@@ -273,23 +293,24 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
                   ),
                   const Spacer(),
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
-                      color: (mode == true
-                              ? AppColors.teal
-                              : AppColors.textMuted)
-                          .withValues(alpha: 0.14),
+                      color:
+                          (mode == true ? AppColors.teal : AppColors.textMuted)
+                              .withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
                       mode == null
                           ? 'Mode Unknown'
                           : mode
-                              ? (r?.autoReady == true
-                                  ? 'Auto Active'
-                                  : 'Auto · Learning')
-                              : 'Manual Mode',
+                          ? (r?.autoReady == true
+                                ? 'Auto Active'
+                                : 'Auto · Learning')
+                          : 'Manual Mode',
                       style: GoogleFonts.inter(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
@@ -324,9 +345,7 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
                       : null,
                 ),
                 child: Icon(
-                  relay == true
-                      ? Icons.power_rounded
-                      : Icons.power_off_rounded,
+                  relay == true ? Icons.power_rounded : Icons.power_off_rounded,
                   size: 42,
                   color: stateColor,
                 ),
@@ -336,8 +355,8 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
                 relay == null
                     ? 'Confirmed State: Unknown'
                     : relay
-                        ? 'Confirmed: Grid Relay ON'
-                        : 'Confirmed: Grid Relay OFF',
+                    ? 'Confirmed: Grid Relay ON'
+                    : 'Confirmed: Grid Relay OFF',
                 style: GoogleFonts.inter(
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
@@ -347,10 +366,11 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
               const SizedBox(height: 4),
               Text(
                 acMode == AcSourceMode.ksebGrid
-                    ? 'KSEB Grid · ${r!.gridVoltage.toStringAsFixed(0)} V · ${r.gridPower.toStringAsFixed(0)} W'
+                    ? 'KSEB Grid · ${r!.gridVoltage.toStringAsFixed(0)} V · ${r.gridCurrent.toStringAsFixed(2)} A · ${r.gridPower.toStringAsFixed(0)} W'
                     : acMode == AcSourceMode.inverter
-                        ? 'Inverter Output · ${r!.gridVoltage.toStringAsFixed(0)} V · ${r.gridPower.toStringAsFixed(0)} W (Solar/Batt)'
-                        : 'AC Output Off · Standby',
+                    ? 'Inverter Output · ${r!.gridVoltage.toStringAsFixed(0)} V · ${r.gridCurrent.toStringAsFixed(2)} A · ${r.gridPower.toStringAsFixed(0)} W (Solar/Batt)'
+                    : 'AC Output Off · Standby',
+                textAlign: TextAlign.center,
                 style: GoogleFonts.jetBrainsMono(
                   fontSize: 12,
                   color: AppColors.textSecondary,
@@ -420,14 +440,17 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
                   icon: Icon(
                     Icons.auto_awesome_rounded,
                     size: 18,
-                    color: mode == true ? AppColors.teal : AppColors.textPrimary,
+                    color: mode == true
+                        ? AppColors.teal
+                        : AppColors.textPrimary,
                   ),
                   label: Text(
                     'Auto Mode',
                     style: GoogleFonts.inter(
                       fontWeight: FontWeight.w700,
-                      color:
-                          mode == true ? AppColors.teal : AppColors.textPrimary,
+                      color: mode == true
+                          ? AppColors.teal
+                          : AppColors.textPrimary,
                     ),
                   ),
                   style: OutlinedButton.styleFrom(
@@ -479,8 +502,11 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
             padding: const EdgeInsets.all(14),
             child: Row(
               children: [
-                Icon(Icons.info_outline_rounded,
-                    color: AppColors.warning, size: 20),
+                Icon(
+                  Icons.info_outline_rounded,
+                  color: AppColors.warning,
+                  size: 20,
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
@@ -516,6 +542,7 @@ class _CommandLifecycleCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final Color color;
     switch (state.phase) {
+      case RelayCommandPhase.pending:
       case RelayCommandPhase.applied:
         color = AppColors.success;
         break;
@@ -525,7 +552,6 @@ class _CommandLifecycleCard extends StatelessWidget {
         break;
       case RelayCommandPhase.idle:
       case RelayCommandPhase.requested:
-      case RelayCommandPhase.pending:
       case RelayCommandPhase.acknowledged:
         color = AppColors.warning;
         break;

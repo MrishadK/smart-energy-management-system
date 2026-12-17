@@ -51,9 +51,10 @@ class BleHealthNotifier extends Notifier<BleHealthSnapshot> {
   void update(BleHealthSnapshot next) => state = next;
 }
 
-final bleHealthProvider = NotifierProvider<BleHealthNotifier, BleHealthSnapshot>(
-  BleHealthNotifier.new,
-);
+final bleHealthProvider =
+    NotifierProvider<BleHealthNotifier, BleHealthSnapshot>(
+      BleHealthNotifier.new,
+    );
 
 class HomeBleCommandNotifier extends Notifier<BluetoothCharacteristic?> {
   @override
@@ -64,8 +65,8 @@ class HomeBleCommandNotifier extends Notifier<BluetoothCharacteristic?> {
 
 final homeBleCommandProvider =
     NotifierProvider<HomeBleCommandNotifier, BluetoothCharacteristic?>(
-  HomeBleCommandNotifier.new,
-);
+      HomeBleCommandNotifier.new,
+    );
 
 /// Reassembles the firmware's 20-byte ATT frames with sequence mismatch recovery
 /// and stale partial-frame eviction. Never emits partial or corrupt JSON.
@@ -151,7 +152,9 @@ const _kLastBleRemoteId = 'last_keravolt_ble_remote_id';
 
 /// Resilient BLE telemetry stream with automatic reconnection, adapter/permission
 /// handling, exponential backoff with jitter, and clean resource teardown.
-final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((ref) async* {
+final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
+  ref,
+) async* {
   final controller = StreamController<SolarTelemetry>();
   final healthNotifier = ref.read(bleHealthProvider.notifier);
   final commandState = ref.read(homeBleCommandProvider.notifier);
@@ -206,7 +209,9 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((ref) async* 
     disposed = true;
     unawaited(teardownConnection());
     if (!controller.isClosed) unawaited(controller.close());
-    healthNotifier.update(const BleHealthSnapshot(status: BleLinkStatus.disabled));
+    healthNotifier.update(
+      const BleHealthSnapshot(status: BleLinkStatus.disabled),
+    );
   });
 
   Future<void> connectLoop() async {
@@ -229,7 +234,8 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((ref) async* 
           if (denied) {
             setHealth(
               BleLinkStatus.permissionDenied,
-              message: 'Bluetooth permissions denied. Grant Nearby Devices permission in system settings.',
+              message:
+                  'Bluetooth permissions denied. Grant Nearby Devices permission in system settings.',
             );
             activeConnecting = false;
             await Future<void>.delayed(const Duration(seconds: 10));
@@ -331,7 +337,9 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((ref) async* 
         BluetoothCharacteristic? controlChar;
 
         for (final service in services) {
-          if (service.uuid.toString().toLowerCase() != homeServiceUuid) continue;
+          if (service.uuid.toString().toLowerCase() != homeServiceUuid) {
+            continue;
+          }
           for (final c in service.characteristics) {
             final uuid = c.uuid.toString().toLowerCase();
             if (uuid == homeTelemetryUuid) telemetryChar = c;
@@ -357,31 +365,28 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((ref) async* 
           }
         });
 
-        packetsSub = telemetryChar.onValueReceived.listen(
-          (bytes) {
-            if (disposed || controller.isClosed) return;
-            final json = decoder.add(bytes);
-            if (json == null) return;
-            if (json['device_id'] != null &&
-                json['device_id'] != 'ESP32_MAIN_GATEWAY') {
-              return;
-            }
-            final age = (json['sample_age_ms'] as num?)?.toInt() ?? 0;
-            if (age < 0 || age > 30000) return;
-            json['created_at'] = DateTime.now()
-                .toUtc()
-                .subtract(Duration(milliseconds: age))
-                .toIso8601String();
-            final reading = SolarTelemetry.fromJson(json, transport: 'ble');
-            setHealth(
-              BleLinkStatus.connected,
-              deviceId: target?.remoteId.str,
-              message: 'Connected via BLE',
-            );
-            controller.add(reading);
-          },
-          onError: (_) {},
-        );
+        packetsSub = telemetryChar.onValueReceived.listen((bytes) {
+          if (disposed || controller.isClosed) return;
+          final json = decoder.add(bytes);
+          if (json == null) return;
+          if (json['device_id'] != null &&
+              json['device_id'] != 'ESP32_MAIN_GATEWAY') {
+            return;
+          }
+          final age = (json['sample_age_ms'] as num?)?.toInt() ?? 0;
+          if (age < 0 || age > 30000) return;
+          json['created_at'] = DateTime.now()
+              .toUtc()
+              .subtract(Duration(milliseconds: age))
+              .toIso8601String();
+          final reading = SolarTelemetry.fromJson(json, transport: 'ble');
+          setHealth(
+            BleLinkStatus.connected,
+            deviceId: target?.remoteId.str,
+            message: 'Connected via BLE',
+          );
+          controller.add(reading);
+        }, onError: (_) {});
 
         await telemetryChar.setNotifyValue(true);
         if (!disposed) commandState.setCharacteristic(controlChar);

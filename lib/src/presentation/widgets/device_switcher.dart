@@ -43,8 +43,11 @@ class DeviceSwitcher extends ConsumerWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.developer_board_rounded,
-                size: 14, color: AppColors.primary),
+            Icon(
+              Icons.developer_board_rounded,
+              size: 14,
+              color: AppColors.primary,
+            ),
             const SizedBox(width: 6),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 110),
@@ -52,15 +55,19 @@ class DeviceSwitcher extends ConsumerWidget {
                 active.name,
                 overflow: TextOverflow.ellipsis,
                 style: GoogleFonts.inter(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
               ),
             ),
             if (devices.length > 1) ...[
               const SizedBox(width: 2),
-              Icon(Icons.expand_more_rounded,
-                  size: 16, color: AppColors.textMuted),
+              Icon(
+                Icons.expand_more_rounded,
+                size: 16,
+                color: AppColors.textMuted,
+              ),
             ],
           ],
         ),
@@ -89,24 +96,28 @@ class DeviceSwitcher extends ConsumerWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Your Devices',
-                    style: GoogleFonts.inter(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary)),
+                Text(
+                  'Your Devices',
+                  style: GoogleFonts.inter(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
                 const SizedBox(height: 12),
-                ...devices.map((d) => _DeviceRow(
-                      device: d,
-                      selected: d.deviceId == activeId,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        ref
-                            .read(selectedDeviceIdProvider.notifier)
-                            .select(d.deviceId);
-                        Navigator.of(sheetContext).pop();
-                      },
-                    )),
-
+                ...devices.map(
+                  (d) => _DeviceRow(
+                    device: d,
+                    selected: d.deviceId == activeId,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      ref
+                          .read(selectedDeviceIdProvider.notifier)
+                          .select(d.deviceId);
+                      Navigator.of(sheetContext).pop();
+                    },
+                  ),
+                ),
               ],
             ),
           ),
@@ -155,25 +166,34 @@ class _DeviceRow extends StatelessWidget {
                 color: AppColors.primary.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(Icons.developer_board_rounded,
-                  color: AppColors.primary, size: 20),
+              child: Icon(
+                Icons.developer_board_rounded,
+                color: AppColors.primary,
+                size: 20,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(device.name,
-                      style: GoogleFonts.inter(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary)),
+                  Text(
+                    device.name,
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
                 ],
               ),
             ),
             if (selected)
-              Icon(Icons.check_circle_rounded,
-                  color: AppColors.primary, size: 22),
+              Icon(
+                Icons.check_circle_rounded,
+                color: AppColors.primary,
+                size: 22,
+              ),
           ],
         ),
       ),

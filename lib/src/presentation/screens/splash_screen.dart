@@ -6,7 +6,6 @@ import '../themes/app_theme.dart';
 import 'dashboard_screen.dart';
 import 'login_screen.dart';
 
-
 /// Animated splash screen with logo reveal and auth-aware routing.
 /// Polish pass: added subtle pulsing glow behind the brand mark and
 /// smoothed the text-slide with an overshoot curve for a snappier entrance.
@@ -37,18 +36,22 @@ class _SplashScreenState extends State<SplashScreen>
 
     _textOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(
-          parent: _controller,
-          curve: const Interval(0.1, 0.6, curve: Curves.easeOut)),
+        parent: _controller,
+        curve: const Interval(0.1, 0.6, curve: Curves.easeOut),
+      ),
     );
-    _textSlide = Tween<Offset>(
-            begin: const Offset(0, 0.4), end: Offset.zero)
-        .animate(CurvedAnimation(
+    _textSlide = Tween<Offset>(begin: const Offset(0, 0.4), end: Offset.zero)
+        .animate(
+          CurvedAnimation(
             parent: _controller,
-            curve: const Interval(0.1, 0.7, curve: Curves.easeOutBack)));
+            curve: const Interval(0.1, 0.7, curve: Curves.easeOutBack),
+          ),
+        );
     _subtitleOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(
-          parent: _controller,
-          curve: const Interval(0.5, 1.0, curve: Curves.easeOut)),
+        parent: _controller,
+        curve: const Interval(0.5, 1.0, curve: Curves.easeOut),
+      ),
     );
 
     // Pulsing glow behind the logo
@@ -56,9 +59,10 @@ class _SplashScreenState extends State<SplashScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1800),
     )..repeat(reverse: true);
-    _pulseAnim = Tween<double>(begin: 0.06, end: 0.18).animate(
-      CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut),
-    );
+    _pulseAnim = Tween<double>(
+      begin: 0.06,
+      end: 0.18,
+    ).animate(CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut));
 
     _startAnimations();
   }
@@ -111,7 +115,9 @@ class _SplashScreenState extends State<SplashScreen>
         decoration: BoxDecoration(
           gradient: RadialGradient(
             colors: [
-              AppColors.primary.withValues(alpha: AppColors.isDark ? 0.08 : 0.04),
+              AppColors.primary.withValues(
+                alpha: AppColors.isDark ? 0.08 : 0.04,
+              ),
               AppColors.background,
             ],
             center: const Alignment(0, -0.15),
@@ -131,8 +137,9 @@ class _SplashScreenState extends State<SplashScreen>
                     height: 120,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: AppColors.primary
-                          .withValues(alpha: _pulseAnim.value * _textOpacity.value),
+                      color: AppColors.primary.withValues(
+                        alpha: _pulseAnim.value * _textOpacity.value,
+                      ),
                       border: Border.all(
                         color: AppColors.primary.withValues(
                           alpha: (0.1 + _pulseAnim.value) * _textOpacity.value,
@@ -153,8 +160,9 @@ class _SplashScreenState extends State<SplashScreen>
                       child: Icon(
                         Icons.bolt_rounded,
                         size: 52,
-                        color: AppColors.primary
-                            .withValues(alpha: _textOpacity.value),
+                        color: AppColors.primary.withValues(
+                          alpha: _textOpacity.value,
+                        ),
                       ),
                     ),
                   ),
@@ -172,12 +180,13 @@ class _SplashScreenState extends State<SplashScreen>
                           ),
                           children: [
                             TextSpan(
-                                text: 'Kera',
-                                style: TextStyle(color: AppColors.primary)),
+                              text: 'Kera',
+                              style: TextStyle(color: AppColors.primary),
+                            ),
                             TextSpan(
-                                text: 'Volt',
-                                style:
-                                    TextStyle(color: AppColors.textPrimary)),
+                              text: 'Volt',
+                              style: TextStyle(color: AppColors.textPrimary),
+                            ),
                           ],
                         ),
                       ),

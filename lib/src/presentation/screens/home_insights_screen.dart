@@ -10,8 +10,10 @@ import '../../data/providers/telemetry_provider.dart';
 import '../../data/services/supabase_service.dart';
 import '../../domain/models/solar_telemetry.dart';
 import '../../domain/services/battery_estimator.dart';
+import '../../domain/services/kseb_tariff_engine.dart';
 import '../themes/app_theme.dart';
 import '../widgets/glass_card.dart';
+import 'electricity_bill_screen.dart';
 
 class HourForecast {
   final double? solar, grid, inverterAc;
@@ -30,15 +32,23 @@ class HourForecast {
 /// Forecast next local hour using at least three adequately sampled matching
 /// hours from previous days. Equal weight per day, not per sample.
 /// Splits PZEM-004T AC readings using [gridVoltageThresholdProvider].
-final homeForecastProvider = FutureProvider.autoDispose<HourForecast>((ref) async {
+final homeForecastProvider = FutureProvider.autoDispose<HourForecast>((
+  ref,
+) async {
   final now = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-  final hour = DateTime.utc(now.year, now.month, now.day, now.hour)
-      .add(const Duration(hours: 1));
+  final hour = DateTime.utc(
+    now.year,
+    now.month,
+    now.day,
+    now.hour,
+  ).add(const Duration(hours: 1));
   final target = hour.subtract(const Duration(hours: 5, minutes: 30));
   final device = await ref.watch(activeDeviceIdProvider.future);
   final ksebThreshold = ref.watch(gridVoltageThresholdProvider);
   if (device == null) return HourForecast(null, null, 0, 0, target);
-  final solarDays = <double>[], gridDays = <double>[], inverterDays = <double>[];
+  final solarDays = <double>[],
+      gridDays = <double>[],
+      inverterDays = <double>[];
   for (var day = 1; day <= 7; day++) {
     final start = target.subtract(Duration(days: day));
     final end = start.add(const Duration(hours: 1));
@@ -138,8 +148,9 @@ class _HomeInsightsScreenState extends ConsumerState<HomeInsightsScreen> {
         ref.watch(batteryConfigProvider).value ?? const BatteryConfig();
 
     final r = widget.reading;
-    final solar =
-        r?.isFresh == true && r?.solarValid == true ? r!.displaySolarPower : null;
+    final solar = r?.isFresh == true && r?.solarValid == true
+        ? r!.displaySolarPower
+        : null;
 
     final livePrediction = BatteryEstimator.predictRuntime(
       socEstimate: telemetryState.socEstimate,
@@ -153,9 +164,10 @@ class _HomeInsightsScreenState extends ConsumerState<HomeInsightsScreen> {
     final usableKwh = livePrediction.isCalculable
         ? livePrediction.usableEnergyKwh
         : ((12.0 * config.capacityAh / 1000.0) *
-            (1 - _reserve / 100.0) *
-            config.inverterEfficiency);
-    final expectedHours = livePrediction.expectedHours ??
+              (1 - _reserve / 100.0) *
+              config.inverterEfficiency);
+    final expectedHours =
+        livePrediction.expectedHours ??
         (usableKwh * 1000.0 / math.max(1.0, _load));
     final fitsBudget = expectedHours.isInfinite || expectedHours >= _hours;
 
@@ -165,17 +177,77 @@ class _HomeInsightsScreenState extends ConsumerState<HomeInsightsScreen> {
         Text(
           'Energy Insights',
           style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-              ),
+            fontWeight: FontWeight.w800,
+            color: AppColors.textPrimary,
+          ),
         ),
         const SizedBox(height: 4),
         Text(
           'Hourly forecast & Peukert-compensated backup runtime planner',
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: AppColors.textMuted,
-                fontSize: 13,
-              ),
+            color: AppColors.textMuted,
+            fontSize: 13,
+          ),
+        ),
+        const SizedBox(height: 14),
+        GestureDetector(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ElectricityBillScreen()),
+            );
+          },
+          child: FlatCard(
+            padding: const EdgeInsets.all(14),
+            child: Builder(
+              builder: (context) {
+                final tod = KsebTodPeriod.statusAt(DateTime.now().toUtc());
+                return Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        Icons.receipt_long_rounded,
+                        color: AppColors.primary,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'KSEB Bill & ToD Tariff Analytics',
+                            style: GoogleFonts.inter(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Active: ${tod.period.code} (${tod.period.label}) · Manual NL/OP/PK meter & savings',
+                            style: GoogleFonts.inter(
+                              fontSize: 11.5,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppColors.textMuted,
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
         ),
         const SizedBox(height: 18),
 
@@ -272,8 +344,11 @@ class _HomeInsightsScreenState extends ConsumerState<HomeInsightsScreen> {
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.cloud_off_rounded,
-                          color: AppColors.textMuted, size: 18),
+                      Icon(
+                        Icons.cloud_off_rounded,
+                        color: AppColors.textMuted,
+                        size: 18,
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -288,8 +363,9 @@ class _HomeInsightsScreenState extends ConsumerState<HomeInsightsScreen> {
                   ),
                 ),
                 data: (f) {
-                  final istHour =
-                      f.start.add(const Duration(hours: 5, minutes: 30)).hour;
+                  final istHour = f.start
+                      .add(const Duration(hours: 5, minutes: 30))
+                      .hour;
                   final windowLabel =
                       '${istHour.toString().padLeft(2, '0')}:00 – ${((istHour + 1) % 24).toString().padLeft(2, '0')}:00 IST';
 
@@ -346,8 +422,8 @@ class _HomeInsightsScreenState extends ConsumerState<HomeInsightsScreen> {
                               sublabel: f.grid == null
                                   ? '${f.gridDays}/3 valid days'
                                   : (f.inverterAc != null && f.inverterAc! > 5
-                                      ? 'Inverter ~${f.inverterAc!.toStringAsFixed(0)} W'
-                                      : 'From ${f.gridDays} days'),
+                                        ? 'Inverter ~${f.inverterAc!.toStringAsFixed(0)} W'
+                                        : 'From ${f.gridDays} days'),
                               progress: f.grid == null
                                   ? (f.gridDays / 3).clamp(0.0, 1.0)
                                   : null,
@@ -444,8 +520,8 @@ class _HomeInsightsScreenState extends ConsumerState<HomeInsightsScreen> {
                               !telemetryState.socEstimate.isAvailable
                                   ? 'Unavailable'
                                   : expectedHours.isInfinite
-                                      ? 'Solar Covered'
-                                      : '~${expectedHours.toStringAsFixed(1)} hrs',
+                                  ? 'Solar Covered'
+                                  : '~${expectedHours.toStringAsFixed(1)} hrs',
                               style: GoogleFonts.jetBrainsMono(
                                 fontSize: 26,
                                 fontWeight: FontWeight.w800,
@@ -465,10 +541,11 @@ class _HomeInsightsScreenState extends ConsumerState<HomeInsightsScreen> {
                             vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color: (fitsBudget
-                                    ? AppColors.primary
-                                    : AppColors.warning)
-                                .withValues(alpha: 0.14),
+                            color:
+                                (fitsBudget
+                                        ? AppColors.primary
+                                        : AppColors.warning)
+                                    .withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
@@ -666,10 +743,7 @@ class _ForecastTile extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             sublabel,
-            style: GoogleFonts.inter(
-              fontSize: 11,
-              color: AppColors.textMuted,
-            ),
+            style: GoogleFonts.inter(fontSize: 11, color: AppColors.textMuted),
           ),
           if (progress != null) ...[
             const SizedBox(height: 8),

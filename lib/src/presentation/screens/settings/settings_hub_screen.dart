@@ -8,6 +8,7 @@ import '../../../data/providers/telemetry_provider.dart';
 import '../../../data/services/auth_service.dart';
 import '../../themes/app_theme.dart';
 import '../login_screen.dart';
+import '../electricity_bill_screen.dart';
 import '../solar_performance_screen.dart';
 import '../system_health_screen.dart';
 import 'account_screen.dart';
@@ -31,29 +32,31 @@ class SettingsHubScreen extends ConsumerWidget {
     final isLive = telemetryState.isLive;
 
     return ListView(
-      padding: const EdgeInsets.only(
-        top: 16,
-        bottom: 24,
-        left: 16,
-        right: 16,
-      ),
+      padding: const EdgeInsets.only(top: 16, bottom: 24, left: 16, right: 16),
       children: [
-        Text('Settings',
-            style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+        Text(
+          'Settings',
+          style: Theme.of(context).textTheme.displaySmall?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: AppColors.textPrimary,
+          ),
+        ),
         const SizedBox(height: 6),
-        Text('Home gateway, account and preferences',
-            style: Theme.of(context)
-                .textTheme
-                .bodyMedium
-                ?.copyWith(color: AppColors.textMuted)),
+        Text(
+          'Home gateway, account and preferences',
+          style: Theme.of(
+            context,
+          ).textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
+        ),
         const SizedBox(height: 20),
 
         // Active-device status banner
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: AppColors.cardBackground.withValues(alpha: AppColors.isDark ? 0.65 : 1.0),
+            color: AppColors.cardBackground.withValues(
+              alpha: AppColors.isDark ? 0.65 : 1.0,
+            ),
             borderRadius: BorderRadius.circular(20),
             border: Border.all(color: AppColors.border),
             boxShadow: AppColors.cardShadow,
@@ -67,19 +70,25 @@ class SettingsHubScreen extends ConsumerWidget {
                   color: AppColors.primary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: Icon(Icons.developer_board_rounded,
-                    color: AppColors.primary, size: 24),
+                child: Icon(
+                  Icons.developer_board_rounded,
+                  color: AppColors.primary,
+                  size: 24,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Home gateway',
-                        style: GoogleFonts.inter(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.textPrimary)),
+                    Text(
+                      'Home gateway',
+                      style: GoogleFonts.inter(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
                     const SizedBox(height: 2),
                     Row(
                       children: [
@@ -94,34 +103,43 @@ class SettingsHubScreen extends ConsumerWidget {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Flexible(child: Text(
-                          telemetryState.cloudLive
-                              ? 'Cloud telemetry live'
-                              : telemetryState.isUsingBle
-                                  ? 'Bluetooth LE telemetry live'
-                                  : telemetryState.hasAnyReading
-                                      ? 'Standby · cached snapshot'
-                                      : 'Connecting to gateway',
-                          style: GoogleFonts.inter(
-                              fontSize: 12, color: AppColors.textSecondary),
-                        )),
+                        Flexible(
+                          child: Text(
+                            telemetryState.cloudLive
+                                ? 'Cloud telemetry live'
+                                : telemetryState.isUsingBle
+                                ? 'Bluetooth LE telemetry live'
+                                : telemetryState.hasAnyReading
+                                ? 'Standby · cached snapshot'
+                                : 'Connecting to gateway',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ],
                 ),
               ),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.primary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Text('360 Wp',
-                    style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary)),
+                child: Text(
+                  '360 Wp',
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                  ),
+                ),
               ),
             ],
           ),
@@ -155,8 +173,15 @@ class SettingsHubScreen extends ConsumerWidget {
           _NavTile(
             icon: Icons.wb_sunny_outlined,
             title: 'Solar Array Performance',
-            subtitle: '360Wp MPPT harvest, sun-hours & shading checks',
+            subtitle: '360Wp MPPT harvest, irradiance & orientation model',
             onTap: () => _push(context, const SolarPerformanceScreen()),
+          ),
+          _NavTile(
+            icon: Icons.receipt_long_outlined,
+            title: 'KSEB Bill & ToD Tariff',
+            subtitle:
+                'Manual NL/OP/PK meter, dynamic slabs & load shift savings',
+            onTap: () => _push(context, const ElectricityBillScreen()),
           ),
           _NavTile(
             icon: Icons.tune_rounded,
@@ -193,14 +218,17 @@ class SettingsHubScreen extends ConsumerWidget {
               }
             },
             icon: const Icon(Icons.logout_rounded, size: 18),
-            label: const Text('Sign Out',
-                style: TextStyle(fontWeight: FontWeight.w600)),
+            label: const Text(
+              'Sign Out',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.error.withValues(alpha: 0.1),
               foregroundColor: AppColors.error,
               elevation: 0,
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14)),
+                borderRadius: BorderRadius.circular(14),
+              ),
               padding: const EdgeInsets.symmetric(vertical: 16),
             ),
           ),
@@ -220,14 +248,23 @@ class SettingsHubScreen extends ConsumerWidget {
     }
   }
 
-  void _showThemeSelector(BuildContext context, WidgetRef ref, ThemeMode currentMode) {
+  void _showThemeSelector(
+    BuildContext context,
+    WidgetRef ref,
+    ThemeMode currentMode,
+  ) {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Select Theme',
-            style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+        title: Text(
+          'Select Theme',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: AppColors.textPrimary,
+          ),
+        ),
         content: RadioGroup<ThemeMode>(
           groupValue: currentMode,
           onChanged: (val) {
@@ -242,8 +279,10 @@ class SettingsHubScreen extends ConsumerWidget {
               return RadioListTile<ThemeMode>(
                 value: mode,
                 activeColor: AppColors.primary,
-                title: Text(_themeModeLabel(mode),
-                    style: TextStyle(color: AppColors.textPrimary)),
+                title: Text(
+                  _themeModeLabel(mode),
+                  style: TextStyle(color: AppColors.textPrimary),
+                ),
               );
             }).toList(),
           ),
@@ -260,7 +299,9 @@ class SettingsHubScreen extends ConsumerWidget {
   Widget _group(List<Widget> tiles) {
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.cardBackground.withValues(alpha: AppColors.isDark ? 0.65 : 1.0),
+        color: AppColors.cardBackground.withValues(
+          alpha: AppColors.isDark ? 0.65 : 1.0,
+        ),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppColors.border),
         boxShadow: AppColors.cardShadow,
@@ -310,22 +351,32 @@ class _NavTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title,
-                      style: GoogleFonts.inter(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textPrimary)),
+                  Text(
+                    title,
+                    style: GoogleFonts.inter(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
                   const SizedBox(height: 1),
-                  Text(subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.inter(
-                          fontSize: 12, color: AppColors.textMuted)),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
                 ],
               ),
             ),
-            Icon(Icons.chevron_right_rounded,
-                color: AppColors.textMuted, size: 22),
+            Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.textMuted,
+              size: 22,
+            ),
           ],
         ),
       ),

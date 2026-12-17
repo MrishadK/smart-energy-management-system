@@ -33,7 +33,8 @@ class BatterySocEstimate {
     this.timestamp,
   });
 
-  bool get isAvailable => soc != null && confidence != SocConfidence.unavailable;
+  bool get isAvailable =>
+      soc != null && confidence != SocConfidence.unavailable;
 }
 
 /// Peukert-aware backup runtime prediction.
@@ -80,14 +81,15 @@ class ShuntCoulombCounter implements CoulombCounterAdapter {
     if (measured.length < 2) return null;
     var ah = 0.0;
     for (var i = 1; i < measured.length; i++) {
-      final dtSec = measured[i]
-          .createdAt!
-          .toUtc()
-          .difference(measured[i - 1].createdAt!.toUtc())
-          .inMilliseconds /
+      final dtSec =
+          measured[i].createdAt!
+              .toUtc()
+              .difference(measured[i - 1].createdAt!.toUtc())
+              .inMilliseconds /
           1000.0;
       if (dtSec <= 0 || dtSec > 60) continue;
-      final iAvg = (measured[i - 1].batteryCurrent + measured[i].batteryCurrent) * 0.5;
+      final iAvg =
+          (measured[i - 1].batteryCurrent + measured[i].batteryCurrent) * 0.5;
       ah += iAvg * (dtSec / 3600.0);
     }
     return ah;
@@ -123,7 +125,8 @@ class BatteryEstimator {
       if (_lastValidEstimate != null) {
         return BatterySocEstimate(
           soc: _lastValidEstimate!.soc,
-          restingEquivalentVoltage: _lastValidEstimate!.restingEquivalentVoltage,
+          restingEquivalentVoltage:
+              _lastValidEstimate!.restingEquivalentVoltage,
           rawVoltage: _lastValidEstimate!.rawVoltage,
           confidence: SocConfidence.low,
           isEstimated: true,
@@ -148,8 +151,7 @@ class BatteryEstimator {
 
     // 1. Temperature compensation (reference 25°C; -18mV/°C for 12V lead-acid)
     final tempC = telemetry.batteryTemperatureC ?? 25.0;
-    final tempCoeff =
-        chem == BatteryChemistry.lifepo4 ? -0.002 : -0.018;
+    final tempCoeff = chem == BatteryChemistry.lifepo4 ? -0.002 : -0.018;
     var compensatedV = rawV - (tempC - 25.0) * tempCoeff;
 
     // 2. Active charging / surface charge compensation
@@ -166,12 +168,17 @@ class BatteryEstimator {
           : (telemetry.displaySolarPower / math.max(11.5, rawV));
       final rCharge = 0.045 * (100.0 / math.max(20.0, config.capacityAh));
       final overpotential =
-          (estChargeAmps * rCharge + (aboveResting ? 0.35 : 0.12))
-              .clamp(0.0, 1.45);
+          (estChargeAmps * rCharge + (aboveResting ? 0.35 : 0.12)).clamp(
+            0.0,
+            1.45,
+          );
 
       // Taper detection: high voltage with tiny solar current indicates near-full float/absorption
       if (rawV >= 13.55 && estChargeAmps < 1.2) {
-        compensatedV = math.max(compensatedV - 0.85, chem.fullRestVoltage - 0.05);
+        compensatedV = math.max(
+          compensatedV - 0.85,
+          chem.fullRestVoltage - 0.05,
+        );
         confidence = SocConfidence.medium;
       } else {
         compensatedV -= overpotential;
@@ -202,7 +209,8 @@ class BatteryEstimator {
           .map((e) => e.batteryVoltage)
           .toList();
       if (validRecent.length >= 3) {
-        final span = validRecent.reduce(math.max) - validRecent.reduce(math.min);
+        final span =
+            validRecent.reduce(math.max) - validRecent.reduce(math.min);
         if (span > 0.45 && confidence == SocConfidence.high) {
           confidence = SocConfidence.medium;
         }
@@ -210,7 +218,8 @@ class BatteryEstimator {
     }
 
     final rawSoc = config.calculateSoC(compensatedV);
-    final stale = telemetry.freshnessFor() == FreshnessStatus.stale ||
+    final stale =
+        telemetry.freshnessFor() == FreshnessStatus.stale ||
         telemetry.freshnessFor() == FreshnessStatus.offline;
     if (stale && confidence == SocConfidence.high) {
       confidence = SocConfidence.medium;
@@ -271,7 +280,8 @@ class BatteryEstimator {
     }
 
     // Direct bidirectional shunt when hardware supports it
-    if (current.hasBatteryCurrentSensor && current.batteryCurrentValid == true) {
+    if (current.hasBatteryCurrentSensor &&
+        current.batteryCurrentValid == true) {
       if (current.batteryCurrent > 0.35) {
         return _transitionFlow(BatteryFlowState.charging);
       }
@@ -286,23 +296,30 @@ class BatteryEstimator {
     var hasSlope = false;
     if (history != null && history.length >= 2) {
       final valid = history.where((e) => e.batteryVoltageValid).toList()
-        ..sort((a, b) => (a.createdAt ?? DateTime(0))
-            .compareTo(b.createdAt ?? DateTime(0)));
+        ..sort(
+          (a, b) => (a.createdAt ?? DateTime(0)).compareTo(
+            b.createdAt ?? DateTime(0),
+          ),
+        );
       if (valid.length >= 2) {
-        final lookback = valid.length > 6 ? valid[valid.length - 6] : valid.first;
+        final lookback = valid.length > 6
+            ? valid[valid.length - 6]
+            : valid.first;
         dv = current.batteryVoltage - lookback.batteryVoltage;
         hasSlope = true;
       }
     }
 
-    final solarW =
-        current.solarValid != false ? current.displaySolarPower : 0.0;
+    final solarW = current.solarValid != false
+        ? current.displaySolarPower
+        : 0.0;
     final acMode = current.acSourceMode(ksebThreshold);
     final inverterAcW = current.inverterAcPower(ksebThreshold);
     final mpptEfficiency = 0.92;
     final solarDcW = solarW * mpptEfficiency;
-    final inverterDcDrawW =
-        inverterAcW > 5.0 ? inverterAcW / config.inverterEfficiency : 0.0;
+    final inverterDcDrawW = inverterAcW > 5.0
+        ? inverterAcW / config.inverterEfficiency
+        : 0.0;
 
     BatteryFlowState candidate;
     if (acMode == AcSourceMode.inverter && inverterAcW > 15.0) {
@@ -400,13 +417,17 @@ class BatteryEstimator {
       );
     }
 
-    final reserve = (customReserveSoc ?? config.safeReserveSoc).clamp(0.15, 0.85);
+    final reserve = (customReserveSoc ?? config.safeReserveSoc).clamp(
+      0.15,
+      0.85,
+    );
     final usableSoc = math.max(0.0, soc - reserve);
     final nominalKwh = (12.0 * config.capacityAh) / 1000.0;
     final usableKwh = usableSoc * nominalKwh * config.inverterEfficiency;
 
-    final effectiveAcLoad =
-        acLoadWatts > 5.0 ? acLoadWatts : (recentAvgInverterWatts ?? 0.0);
+    final effectiveAcLoad = acLoadWatts > 5.0
+        ? acLoadWatts
+        : (recentAvgInverterWatts ?? 0.0);
     if (effectiveAcLoad <= 5.0) {
       return BackupRuntimePrediction(
         expectedHours: null,
@@ -439,10 +460,9 @@ class BatteryEstimator {
       );
     }
 
-    final vBatt = (socEstimate.restingEquivalentVoltage ??
-            socEstimate.rawVoltage ??
-            12.2)
-        .clamp(10.5, 13.8);
+    final vBatt =
+        (socEstimate.restingEquivalentVoltage ?? socEstimate.rawVoltage ?? 12.2)
+            .clamp(10.5, 13.8);
     final grossDcWatts = effectiveAcLoad / config.inverterEfficiency;
     final solarDcWatts = solarPowerWatts * 0.92;
     final netDischargeW = math.max(0.0, grossDcWatts - solarDcWatts);
@@ -466,7 +486,8 @@ class BatteryEstimator {
     const ratedHours = 20.0;
     double peukertHours(double currentAmps, double kExp) {
       if (currentAmps <= 0.05) return 999.0;
-      final fullHours = ratedHours *
+      final fullHours =
+          ratedHours *
           math.pow(config.capacityAh / (currentAmps * ratedHours), kExp);
       return (fullHours * usableSoc).clamp(0.0, 200.0);
     }
@@ -480,7 +501,8 @@ class BatteryEstimator {
     final RuntimeConfidence conf;
     if (socEstimate.isStale || socEstimate.confidence == SocConfidence.low) {
       conf = RuntimeConfidence.low;
-    } else if (socEstimate.confidence == SocConfidence.high && acLoadWatts > 5.0) {
+    } else if (socEstimate.confidence == SocConfidence.high &&
+        acLoadWatts > 5.0) {
       conf = RuntimeConfidence.high;
     } else {
       conf = RuntimeConfidence.medium;

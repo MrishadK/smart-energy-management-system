@@ -6,6 +6,272 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../domain/models/solar_telemetry.dart';
 import '../themes/app_theme.dart';
 
+/// Compact horizontal battery summary card for Overview (left compact liquid graphic,
+/// right percentage, terminal voltage & flow status). Never invents shunt current/runtime.
+class CompactBatteryBankCard extends StatelessWidget {
+  final double? soc; // null if unavailable
+  final double? voltage;
+  final double? currentAmps;
+  final bool hasShuntCurrent;
+  final BatteryTrend trend;
+  final bool isEstimated;
+  final bool isStale;
+  final String statusLabel;
+  final String bankLabel;
+  final String? confidenceLabel;
+  final VoidCallback? onTap;
+
+  const CompactBatteryBankCard({
+    super.key,
+    required this.soc,
+    required this.voltage,
+    this.currentAmps,
+    this.hasShuntCurrent = false,
+    this.trend = BatteryTrend.standby,
+    this.isEstimated = true,
+    this.isStale = false,
+    required this.statusLabel,
+    required this.bankLabel,
+    this.confidenceLabel,
+    this.onTap,
+  });
+
+  Color _accentFor(double? socVal, bool available) {
+    if (!available || socVal == null) return AppColors.batteryStandby;
+    if (socVal > 0.55) return AppColors.batteryCharge;
+    if (socVal > 0.25) return AppColors.batteryDischarge;
+    return AppColors.batteryCritical;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final available = soc != null && voltage != null;
+    final clampedSoc = (soc ?? 0.0).clamp(0.0, 1.0);
+    final accent = _accentFor(soc, available);
+    final pct = available ? '${(clampedSoc * 100).round()}%' : '--%';
+
+    final card = InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.cardBackground,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: available
+                ? accent.withValues(alpha: 0.28)
+                : AppColors.border,
+          ),
+        ),
+        child: Row(
+          children: [
+            // Compact vertical terminal + fluid fill illustration on left
+            SizedBox(
+              width: 54,
+              height: 68,
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      Container(
+                        width: 10,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: available
+                              ? accent.withValues(alpha: 0.85)
+                              : AppColors.textMuted.withValues(alpha: 0.4),
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(2),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 10,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: available
+                              ? accent.withValues(alpha: 0.85)
+                              : AppColors.textMuted.withValues(alpha: 0.4),
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(2),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Expanded(
+                    child: Container(
+                      width: 52,
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(
+                          color: available
+                              ? accent.withValues(alpha: 0.55)
+                              : AppColors.border,
+                          width: 1.5,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Stack(
+                        alignment: Alignment.bottomCenter,
+                        children: [
+                          FractionallySizedBox(
+                            heightFactor: available
+                                ? clampedSoc.clamp(0.08, 1.0)
+                                : 0.0,
+                            widthFactor: 1.0,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    accent.withValues(alpha: 0.72),
+                                    accent.withValues(alpha: 0.95),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          Center(
+                            child: Icon(
+                              trend == BatteryTrend.charging
+                                  ? Icons.bolt_rounded
+                                  : trend == BatteryTrend.discharging
+                                  ? Icons.arrow_downward_rounded
+                                  : Icons.battery_std_rounded,
+                              size: 18,
+                              color: available
+                                  ? Colors.white.withValues(alpha: 0.95)
+                                  : AppColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 14),
+            // Essential percentage, voltage, status & availability on right
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'BATTERY BANK',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.2,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          available
+                              ? (isStale ? 'Est. (Stale)' : 'Est.')
+                              : 'Unavailable',
+                          style: GoogleFonts.inter(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: available ? accent : AppColors.textMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        pct,
+                        style: GoogleFonts.jetBrainsMono(
+                          fontSize: 23,
+                          fontWeight: FontWeight.w800,
+                          color: available
+                              ? AppColors.textPrimary
+                              : AppColors.textMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        available ? '${voltage!.toStringAsFixed(2)} V' : '-- V',
+                        style: GoogleFonts.jetBrainsMono(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: accent,
+                        ),
+                      ),
+                      if (hasShuntCurrent && currentAmps != null) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          '${currentAmps!.toStringAsFixed(1)} A',
+                          style: GoogleFonts.jetBrainsMono(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '$statusLabel · $bankLabel',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: AppColors.textMuted,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return card;
+  }
+}
+
 /// Tactile, hardware-inspired battery enclosure filled with animated dual-layer
 /// liquid waves displaying State of Charge (%) and live terminal voltage (V).
 class LiquidBatteryBox extends StatefulWidget {
@@ -138,8 +404,8 @@ class _LiquidBatteryBoxState extends State<LiquidBatteryBox>
                     color: isCharging
                         ? liquidColor
                         : isDark
-                            ? const Color(0xFF62626E)
-                            : const Color(0xFF8C8C98),
+                        ? const Color(0xFF62626E)
+                        : const Color(0xFF8C8C98),
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -162,20 +428,18 @@ class _LiquidBatteryBoxState extends State<LiquidBatteryBox>
                 border: Border.all(
                   color: isDark
                       ? (widget.hasData
-                          ? Color.lerp(
-                              const Color(0xFF34343D),
-                              liquidColor,
-                              0.28,
-                            )!
-                          : const Color(0xFF2D2D35))
+                            ? Color.lerp(
+                                const Color(0xFF34343D),
+                                liquidColor,
+                                0.28,
+                              )!
+                            : const Color(0xFF2D2D35))
                       : const Color(0xFFD4D4DC),
                   width: 1.8,
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: liquidColor.withValues(
-                      alpha: isDark ? 0.14 : 0.08,
-                    ),
+                    color: liquidColor.withValues(alpha: isDark ? 0.14 : 0.08),
                     blurRadius: 28,
                     offset: const Offset(0, 10),
                   ),
@@ -245,9 +509,11 @@ class _LiquidBatteryBoxState extends State<LiquidBatteryBox>
                                 end: Alignment.bottomCenter,
                                 colors: [
                                   Colors.white.withValues(
-                                      alpha: isDark ? 0.09 : 0.45),
+                                    alpha: isDark ? 0.09 : 0.45,
+                                  ),
                                   Colors.white.withValues(
-                                      alpha: isDark ? 0.02 : 0.15),
+                                    alpha: isDark ? 0.02 : 0.15,
+                                  ),
                                   Colors.white.withValues(alpha: 0.0),
                                 ],
                               ),
@@ -290,10 +556,11 @@ class _LiquidBatteryBoxState extends State<LiquidBatteryBox>
                                   vertical: 4,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: (isDark
-                                          ? const Color(0xFF101014)
-                                          : Colors.white)
-                                      .withValues(alpha: 0.72),
+                                  color:
+                                      (isDark
+                                              ? const Color(0xFF101014)
+                                              : Colors.white)
+                                          .withValues(alpha: 0.72),
                                   borderRadius: BorderRadius.circular(999),
                                   border: Border.all(
                                     color: liquidColor.withValues(alpha: 0.35),
@@ -306,8 +573,8 @@ class _LiquidBatteryBoxState extends State<LiquidBatteryBox>
                                       isCharging
                                           ? Icons.bolt_rounded
                                           : isDischarging
-                                              ? Icons.south_east_rounded
-                                              : Icons.pause_rounded,
+                                          ? Icons.south_east_rounded
+                                          : Icons.pause_rounded,
                                       size: 13,
                                       color: liquidColor,
                                     ),
@@ -316,11 +583,11 @@ class _LiquidBatteryBoxState extends State<LiquidBatteryBox>
                                       !widget.hasData
                                           ? 'Unavailable'
                                           : widget.statusLabel ??
-                                              (isCharging
-                                                  ? 'Charging'
-                                                  : isDischarging
-                                                      ? 'Discharging'
-                                                      : 'Standby'),
+                                                (isCharging
+                                                    ? 'Charging'
+                                                    : isDischarging
+                                                    ? 'Discharging'
+                                                    : 'Standby'),
                                       style: GoogleFonts.inter(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
@@ -361,10 +628,9 @@ class _LiquidBatteryBoxState extends State<LiquidBatteryBox>
                                   ],
                                   shadows: [
                                     Shadow(
-                                      color: (isDark
-                                              ? Colors.black
-                                              : Colors.white)
-                                          .withValues(alpha: 0.55),
+                                      color:
+                                          (isDark ? Colors.black : Colors.white)
+                                              .withValues(alpha: 0.55),
                                       blurRadius: 12,
                                       offset: const Offset(0, 2),
                                     ),
@@ -380,16 +646,16 @@ class _LiquidBatteryBoxState extends State<LiquidBatteryBox>
                                   vertical: 6,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: (isDark
-                                          ? const Color(0xFF111115)
-                                          : Colors.white)
-                                      .withValues(alpha: 0.78),
+                                  color:
+                                      (isDark
+                                              ? const Color(0xFF111115)
+                                              : Colors.white)
+                                          .withValues(alpha: 0.78),
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
-                                    color: (isDark
-                                            ? Colors.white
-                                            : Colors.black)
-                                        .withValues(alpha: 0.12),
+                                    color:
+                                        (isDark ? Colors.white : Colors.black)
+                                            .withValues(alpha: 0.12),
                                   ),
                                 ),
                                 child: Row(
@@ -420,8 +686,9 @@ class _LiquidBatteryBoxState extends State<LiquidBatteryBox>
                                         margin: const EdgeInsets.symmetric(
                                           horizontal: 10,
                                         ),
-                                        color: AppColors.textMuted
-                                            .withValues(alpha: 0.4),
+                                        color: AppColors.textMuted.withValues(
+                                          alpha: 0.4,
+                                        ),
                                       ),
                                       Text(
                                         '${widget.current.toStringAsFixed(1)} A',
@@ -442,8 +709,9 @@ class _LiquidBatteryBoxState extends State<LiquidBatteryBox>
                                         margin: const EdgeInsets.symmetric(
                                           horizontal: 10,
                                         ),
-                                        color: AppColors.textMuted
-                                            .withValues(alpha: 0.4),
+                                        color: AppColors.textMuted.withValues(
+                                          alpha: 0.4,
+                                        ),
                                       ),
                                       Text(
                                         'Est.',
@@ -510,11 +778,7 @@ class _ScaleTick extends StatelessWidget {
               ),
             ),
           ),
-        Container(
-          width: major ? 10 : 6,
-          height: 1.2,
-          color: tickColor,
-        ),
+        Container(width: major ? 10 : 6, height: 1.2, color: tickColor),
       ],
     );
   }
@@ -547,8 +811,8 @@ class _LiquidWavePainter extends CustomPainter {
     final amplitude = isCharging
         ? 7.5
         : isDischarging
-            ? 5.5
-            : 3.5;
+        ? 5.5
+        : 3.5;
 
     // 1. Back wave (offset phase, translucent deeper tint)
     final backPath = _buildWavePath(
@@ -582,11 +846,17 @@ class _LiquidWavePainter extends CustomPainter {
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: [
-          Color.lerp(color, Colors.white, isDark ? 0.18 : 0.05)!
-              .withValues(alpha: isDark ? 0.85 : 0.78),
+          Color.lerp(
+            color,
+            Colors.white,
+            isDark ? 0.18 : 0.05,
+          )!.withValues(alpha: isDark ? 0.85 : 0.78),
           color.withValues(alpha: isDark ? 0.75 : 0.72),
-          Color.lerp(color, Colors.black, 0.30)!
-              .withValues(alpha: isDark ? 0.88 : 0.82),
+          Color.lerp(
+            color,
+            Colors.black,
+            0.30,
+          )!.withValues(alpha: isDark ? 0.88 : 0.82),
         ],
         stops: const [0.0, 0.45, 1.0],
       ).createShader(Rect.fromLTWH(0, baseY - 12, size.width, size.height));
@@ -598,8 +868,7 @@ class _LiquidWavePainter extends CustomPainter {
     for (int i = 0; i <= steps; i++) {
       final t = i / steps;
       final x = t * size.width;
-      final y = baseY +
-          math.sin(t * math.pi * 2 * 1.8 + phase) * amplitude;
+      final y = baseY + math.sin(t * math.pi * 2 * 1.8 + phase) * amplitude;
       if (i == 0) {
         crestPath.moveTo(x, y);
       } else {
@@ -645,7 +914,8 @@ class _LiquidWavePainter extends CustomPainter {
     for (int i = 0; i <= steps; i++) {
       final t = i / steps;
       final x = t * size.width;
-      final y = baseY +
+      final y =
+          baseY +
           math.sin(t * math.pi * 2 * frequency + phaseShift) * amplitude;
       path.lineTo(x, y);
     }

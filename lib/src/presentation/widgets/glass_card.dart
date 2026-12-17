@@ -25,14 +25,18 @@ class FlatCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(borderRadius),
         border: Border.all(
           color: highlighted
-              ? AppColors.primary.withValues(alpha: AppColors.isDark ? 0.5 : 0.4)
+              ? AppColors.primary.withValues(
+                  alpha: AppColors.isDark ? 0.5 : 0.4,
+                )
               : AppColors.border,
           width: highlighted ? 1.5 : 1.0,
         ),
         boxShadow: highlighted
             ? [
                 BoxShadow(
-                  color: AppColors.primary.withValues(alpha: AppColors.isDark ? 0.10 : 0.06),
+                  color: AppColors.primary.withValues(
+                    alpha: AppColors.isDark ? 0.10 : 0.06,
+                  ),
                   blurRadius: 24,
                   offset: const Offset(0, 8),
                 ),
@@ -68,12 +72,16 @@ class GlowCard extends StatelessWidget {
         gradient: AppColors.heroGradient,
         borderRadius: BorderRadius.circular(borderRadius),
         border: Border.all(
-          color: activeGlowColor.withValues(alpha: AppColors.isDark ? 0.35 : 0.2),
+          color: activeGlowColor.withValues(
+            alpha: AppColors.isDark ? 0.35 : 0.2,
+          ),
           width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: activeGlowColor.withValues(alpha: AppColors.isDark ? 0.15 : 0.08),
+            color: activeGlowColor.withValues(
+              alpha: AppColors.isDark ? 0.15 : 0.08,
+            ),
             blurRadius: 30,
             offset: const Offset(0, 10),
           ),

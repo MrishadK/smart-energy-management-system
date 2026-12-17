@@ -23,16 +23,19 @@ class NoDeviceScreen extends ConsumerWidget {
                   RichText(
                     text: TextSpan(
                       style: GoogleFonts.inter(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.0),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.0,
+                      ),
                       children: [
                         TextSpan(
-                            text: 'Kera',
-                            style: TextStyle(color: AppColors.primary)),
+                          text: 'Kera',
+                          style: TextStyle(color: AppColors.primary),
+                        ),
                         TextSpan(
-                            text: 'Volt',
-                            style: TextStyle(color: AppColors.textPrimary)),
+                          text: 'Volt',
+                          style: TextStyle(color: AppColors.textPrimary),
+                        ),
                       ],
                     ),
                   ),
@@ -47,8 +50,11 @@ class NoDeviceScreen extends ConsumerWidget {
                         (route) => false,
                       );
                     },
-                    icon: Icon(Icons.logout_rounded,
-                        color: AppColors.textMuted, size: 20),
+                    icon: Icon(
+                      Icons.logout_rounded,
+                      color: AppColors.textMuted,
+                      size: 20,
+                    ),
                   ),
                 ],
               ),
@@ -79,14 +85,19 @@ class NoDeviceScreen extends ConsumerWidget {
                             color: AppColors.primary,
                             boxShadow: [
                               BoxShadow(
-                                color: AppColors.primary.withValues(alpha: 0.35),
+                                color: AppColors.primary.withValues(
+                                  alpha: 0.35,
+                                ),
                                 blurRadius: 20,
                                 offset: const Offset(0, 8),
                               ),
                             ],
                           ),
-                          child: const Icon(Icons.solar_power_rounded,
-                              color: Colors.white, size: 44),
+                          child: const Icon(
+                            Icons.solar_power_rounded,
+                            color: Colors.white,
+                            size: 44,
+                          ),
                         ),
                       ),
                     ),

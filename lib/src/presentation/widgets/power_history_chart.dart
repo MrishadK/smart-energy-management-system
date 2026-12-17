@@ -10,18 +10,25 @@ import '../themes/app_theme.dart';
 /// A single timestamped sample plotted in [PowerHistoryChart].
 class TelemetryChartPoint {
   final double value;
+  final double? minValue;
+  final double? maxValue;
+  final bool isMissingGap;
   final DateTime? timestamp;
   final String? detail;
 
   const TelemetryChartPoint({
     required this.value,
+    this.minValue,
+    this.maxValue,
+    this.isMissingGap = false,
     this.timestamp,
     this.detail,
   });
 }
 
 /// Interactive, touch-scrubbable telemetry chart with clear Y-axis values,
-/// X-axis timestamps, optional comparison overlay, and threshold reference line.
+/// time-proportional X-axis, missing-data gap breaks, min/max envelope shading,
+/// optional zoom controls, and comparison overlay.
 class PowerHistoryChart extends StatefulWidget {
   final double height;
   final List<TelemetryChartPoint> points;
@@ -37,6 +44,9 @@ class PowerHistoryChart extends StatefulWidget {
   final double? minFloor;
   final double? referenceValue;
   final String? referenceLabel;
+  final Duration? maxContinuousGap;
+  final bool showMinMaxBand;
+  final bool enableZoom;
   final ValueChanged<TelemetryChartPoint?>? onSelectionChanged;
 
   const PowerHistoryChart({
@@ -55,6 +65,9 @@ class PowerHistoryChart extends StatefulWidget {
     this.minFloor,
     this.referenceValue,
     this.referenceLabel,
+    this.maxContinuousGap,
+    this.showMinMaxBand = true,
+    this.enableZoom = false,
     this.onSelectionChanged,
   });
 
@@ -64,12 +77,11 @@ class PowerHistoryChart extends StatefulWidget {
 
 class _PowerHistoryChartState extends State<PowerHistoryChart> {
   int? _selectedIndex;
+  double _zoom = 1.0;
 
   List<TelemetryChartPoint> get _resolvedPoints {
     if (widget.points.isNotEmpty) return widget.points;
-    return [
-      for (final v in widget.dataPoints) TelemetryChartPoint(value: v),
-    ];
+    return [for (final v in widget.dataPoints) TelemetryChartPoint(value: v)];
   }
 
   @override
@@ -85,9 +97,34 @@ class _PowerHistoryChartState extends State<PowerHistoryChart> {
     final pts = _resolvedPoints;
     if (pts.isEmpty || plotWidth <= 0) return;
     final ratio = (dx / plotWidth).clamp(0.0, 1.0);
-    final idx = pts.length == 1
-        ? 0
-        : (ratio * (pts.length - 1)).round().clamp(0, pts.length - 1);
+
+    // Match nearest valid sample along proportional time X axis when timestamps exist
+    final hasTs = pts.every((p) => p.timestamp != null);
+    int idx;
+    if (hasTs && pts.length >= 2) {
+      final minMs = pts.first.timestamp!.millisecondsSinceEpoch;
+      final spanMs = math.max(
+        1,
+        pts.last.timestamp!.millisecondsSinceEpoch - minMs,
+      );
+      final targetMs = minMs + (ratio * spanMs);
+      var bestIdx = 0;
+      var bestDist = double.infinity;
+      for (var i = 0; i < pts.length; i++) {
+        if (pts[i].isMissingGap || !pts[i].value.isFinite) continue;
+        final d = (pts[i].timestamp!.millisecondsSinceEpoch - targetMs).abs();
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      idx = bestIdx;
+    } else {
+      idx = pts.length == 1
+          ? 0
+          : (ratio * (pts.length - 1)).round().clamp(0, pts.length - 1);
+    }
+
     if (idx != _selectedIndex) {
       HapticFeedback.selectionClick();
       setState(() => _selectedIndex = idx);
@@ -105,7 +142,8 @@ class _PowerHistoryChartState extends State<PowerHistoryChart> {
     if (dt == null) return 'Sample';
     final local = dt.toLocal();
     final now = DateTime.now();
-    final sameDay = local.year == now.year &&
+    final sameDay =
+        local.year == now.year &&
         local.month == now.month &&
         local.day == now.day;
     if (sameDay) {
@@ -132,7 +170,8 @@ class _PowerHistoryChartState extends State<PowerHistoryChart> {
     final selected = (_selectedIndex != null && _selectedIndex! < pts.length)
         ? pts[_selectedIndex!]
         : null;
-    final selectedSec = (secPts != null &&
+    final selectedSec =
+        (secPts != null &&
             _selectedIndex != null &&
             _selectedIndex! < secPts.length)
         ? secPts[_selectedIndex!]
@@ -292,23 +331,72 @@ class _PowerHistoryChartState extends State<PowerHistoryChart> {
         const SizedBox(height: 12),
 
         // ─── Interactive Plot Canvas ─────────────────────────────
+        if (widget.enableZoom) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                for (final z in const [1.0, 2.0, 4.0])
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setState(() => _zoom = z),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _zoom == z
+                              ? color.withValues(alpha: 0.18)
+                              : AppColors.secondarySurface,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _zoom == z
+                                ? color.withValues(alpha: 0.5)
+                                : AppColors.border,
+                          ),
+                        ),
+                        child: Text(
+                          '${z.round()}×',
+                          style: GoogleFonts.jetBrainsMono(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: _zoom == z ? color : AppColors.textMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         LayoutBuilder(
           builder: (context, constraints) {
-            final plotWidth = math.max(40.0, constraints.maxWidth - rightAxisWidth);
-            return GestureDetector(
+            final totalWidth = math.max(
+              constraints.maxWidth,
+              constraints.maxWidth * (widget.enableZoom ? _zoom : 1.0),
+            );
+            final plotWidth = math.max(40.0, totalWidth - rightAxisWidth);
+            final chartCanvas = GestureDetector(
               key: const ValueKey('chart_plot_gesture'),
               behavior: HitTestBehavior.opaque,
               onTapDown: (d) => _scrubTo(d.localPosition.dx, plotWidth),
-              onHorizontalDragStart: (d) =>
-                  _scrubTo(d.localPosition.dx, plotWidth),
-              onHorizontalDragUpdate: (d) =>
-                  _scrubTo(d.localPosition.dx, plotWidth),
+              onHorizontalDragStart: widget.enableZoom && _zoom > 1.0
+                  ? null
+                  : (d) => _scrubTo(d.localPosition.dx, plotWidth),
+              onHorizontalDragUpdate: widget.enableZoom && _zoom > 1.0
+                  ? null
+                  : (d) => _scrubTo(d.localPosition.dx, plotWidth),
               onLongPressStart: (d) => _scrubTo(d.localPosition.dx, plotWidth),
               onLongPressMoveUpdate: (d) =>
                   _scrubTo(d.localPosition.dx, plotWidth),
               child: SizedBox(
                 height: widget.height,
-                width: constraints.maxWidth,
+                width: totalWidth,
                 child: CustomPaint(
                   painter: _InteractiveChartPainter(
                     points: pts,
@@ -327,9 +415,16 @@ class _PowerHistoryChartState extends State<PowerHistoryChart> {
                     minFloor: widget.minFloor,
                     referenceValue: widget.referenceValue,
                     referenceLabel: widget.referenceLabel,
+                    maxContinuousGap: widget.maxContinuousGap,
+                    showMinMaxBand: widget.showMinMaxBand,
                   ),
                 ),
               ),
+            );
+            if (!widget.enableZoom || _zoom <= 1.0) return chartCanvas;
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: chartCanvas,
             );
           },
         ),
@@ -437,6 +532,8 @@ class _InteractiveChartPainter extends CustomPainter {
   final double? minFloor;
   final double? referenceValue;
   final String? referenceLabel;
+  final Duration? maxContinuousGap;
+  final bool showMinMaxBand;
 
   _InteractiveChartPainter({
     required this.points,
@@ -455,6 +552,8 @@ class _InteractiveChartPainter extends CustomPainter {
     required this.minFloor,
     required this.referenceValue,
     required this.referenceLabel,
+    required this.maxContinuousGap,
+    required this.showMinMaxBand,
   });
 
   @override
@@ -475,7 +574,10 @@ class _InteractiveChartPainter extends CustomPainter {
       _drawDashedHorizontal(canvas, 0, plotWidth, y, gridPaint);
     }
 
-    if (points.length < 2) {
+    final validPrimary = points
+        .where((p) => !p.isMissingGap && p.value.isFinite)
+        .toList();
+    if (validPrimary.length < 2) {
       final emptyPaint = Paint()
         ..color = mutedColor.withValues(alpha: 0.3)
         ..strokeWidth = 1.2;
@@ -488,9 +590,16 @@ class _InteractiveChartPainter extends CustomPainter {
     }
 
     final allValues = <double>[
-      for (final p in points) p.value,
+      for (final p in validPrimary) ...[
+        p.value,
+        if (showMinMaxBand && p.minValue != null && p.minValue!.isFinite)
+          p.minValue!,
+        if (showMinMaxBand && p.maxValue != null && p.maxValue!.isFinite)
+          p.maxValue!,
+      ],
       if (secondaryPoints != null)
-        for (final p in secondaryPoints!) p.value,
+        for (final p in secondaryPoints!)
+          if (!p.isMissingGap && p.value.isFinite) p.value,
     ];
 
     var rawMax = allValues.reduce(math.max);
@@ -567,6 +676,35 @@ class _InteractiveChartPainter extends CustomPainter {
       }
     }
 
+    // Time-domain X scale when timestamps exist
+    DateTime? domainMinTs;
+    int domainSpanMs = 0;
+    final allWithTs = <DateTime>[
+      for (final p in points)
+        if (p.timestamp != null) p.timestamp!.toUtc(),
+      if (secondaryPoints != null)
+        for (final p in secondaryPoints!)
+          if (p.timestamp != null) p.timestamp!.toUtc(),
+    ];
+    if (allWithTs.length >= 2) {
+      allWithTs.sort();
+      domainMinTs = allWithTs.first;
+      domainSpanMs = math.max(
+        1,
+        allWithTs.last.difference(domainMinTs).inMilliseconds,
+      );
+    }
+
+    double xForPoint(List<TelemetryChartPoint> list, int index) {
+      final p = list[index];
+      if (domainMinTs != null && domainSpanMs > 0 && p.timestamp != null) {
+        final ms = p.timestamp!.toUtc().difference(domainMinTs).inMilliseconds;
+        return ((ms / domainSpanMs) * plotWidth).clamp(0.0, plotWidth);
+      }
+      if (list.length <= 1) return 0;
+      return (index / (list.length - 1)) * plotWidth;
+    }
+
     // Secondary curve first (if present)
     if (secondaryPoints != null && secondaryPoints!.length >= 2) {
       _drawSeries(
@@ -574,49 +712,49 @@ class _InteractiveChartPainter extends CustomPainter {
         pts: secondaryPoints!,
         plotWidth: plotWidth,
         bottomY: topPad + plotHeight,
+        xFor: (i) => xForPoint(secondaryPoints!, i),
         getY: getY,
         color: secondaryColor,
-        fillAlphaTop: 0.14,
+        fillAlphaTop: 0.12,
         strokeWidth: 2.0,
+        drawBand: false,
       );
     }
 
-    // Primary curve
+    // Primary curve with gap breaks and optional min/max band
     _drawSeries(
       canvas: canvas,
       pts: points,
       plotWidth: plotWidth,
       bottomY: topPad + plotHeight,
+      xFor: (i) => xForPoint(points, i),
       getY: getY,
       color: lineColor,
       fillAlphaTop: AppColors.isDark ? 0.28 : 0.18,
       strokeWidth: 2.5,
+      drawBand: showMinMaxBand,
     );
 
     // Active / selected point or latest tail marker
-    final dx = plotWidth / (points.length - 1);
     if (selectedIndex != null &&
         selectedIndex! >= 0 &&
-        selectedIndex! < points.length) {
-      final sx = selectedIndex! * dx;
+        selectedIndex! < points.length &&
+        !points[selectedIndex!].isMissingGap &&
+        points[selectedIndex!].value.isFinite) {
+      final sx = xForPoint(points, selectedIndex!);
       final sy = getY(points[selectedIndex!].value);
 
-      // Vertical crosshair
       final crossPaint = Paint()
         ..color = textPrimaryColor.withValues(alpha: 0.35)
         ..strokeWidth = 1.2;
       _drawDashedVertical(canvas, sx, topPad, topPad + plotHeight, crossPaint);
 
-      // Secondary highlight ring
-      if (secondaryPoints != null && selectedIndex! < secondaryPoints!.length) {
-        final sdx = plotWidth / (secondaryPoints!.length - 1);
-        final ssx = selectedIndex! * sdx;
+      if (secondaryPoints != null &&
+          selectedIndex! < secondaryPoints!.length &&
+          !secondaryPoints![selectedIndex!].isMissingGap) {
+        final ssx = xForPoint(secondaryPoints!, selectedIndex!);
         final ssy = getY(secondaryPoints![selectedIndex!].value);
-        canvas.drawCircle(
-          Offset(ssx, ssy),
-          5,
-          Paint()..color = secondaryColor,
-        );
+        canvas.drawCircle(Offset(ssx, ssy), 5, Paint()..color = secondaryColor);
         canvas.drawCircle(
           Offset(ssx, ssy),
           5,
@@ -627,7 +765,6 @@ class _InteractiveChartPainter extends CustomPainter {
         );
       }
 
-      // Primary glowing marker
       canvas.drawCircle(
         Offset(sx, sy),
         9,
@@ -643,22 +780,27 @@ class _InteractiveChartPainter extends CustomPainter {
           ..strokeWidth = 1.8,
       );
     } else {
-      final lx = plotWidth;
-      final ly = getY(points.last.value);
-      canvas.drawCircle(
-        Offset(lx, ly),
-        7,
-        Paint()..color = lineColor.withValues(alpha: 0.18),
+      final lastValidIdx = points.lastIndexWhere(
+        (p) => !p.isMissingGap && p.value.isFinite,
       );
-      canvas.drawCircle(Offset(lx, ly), 3.8, Paint()..color = lineColor);
-      canvas.drawCircle(
-        Offset(lx, ly),
-        3.8,
-        Paint()
-          ..color = surfaceColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5,
-      );
+      if (lastValidIdx >= 0) {
+        final lx = xForPoint(points, lastValidIdx);
+        final ly = getY(points[lastValidIdx].value);
+        canvas.drawCircle(
+          Offset(lx, ly),
+          7,
+          Paint()..color = lineColor.withValues(alpha: 0.18),
+        );
+        canvas.drawCircle(Offset(lx, ly), 3.8, Paint()..color = lineColor);
+        canvas.drawCircle(
+          Offset(lx, ly),
+          3.8,
+          Paint()
+            ..color = surfaceColor
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+      }
     }
   }
 
@@ -667,84 +809,156 @@ class _InteractiveChartPainter extends CustomPainter {
     required List<TelemetryChartPoint> pts,
     required double plotWidth,
     required double bottomY,
+    required double Function(int index) xFor,
     required double Function(double) getY,
     required Color color,
     required double fillAlphaTop,
     required double strokeWidth,
+    required bool drawBand,
   }) {
-    final path = Path();
-    final dx = plotWidth / (pts.length - 1);
-    path.moveTo(0, getY(pts[0].value));
-
-    for (var i = 0; i < pts.length - 1; i++) {
-      final x1 = i * dx;
-      final y1 = getY(pts[i].value);
-      final x2 = (i + 1) * dx;
-      final y2 = getY(pts[i + 1].value);
-      final cx = (x1 + x2) / 2;
-      path.cubicTo(cx, y1, cx, y2, x2, y2);
+    // Partition into continuous non-gap segments
+    final segments = <List<int>>[];
+    var current = <int>[];
+    for (var i = 0; i < pts.length; i++) {
+      final p = pts[i];
+      if (p.isMissingGap || !p.value.isFinite) {
+        if (current.isNotEmpty) {
+          segments.add(current);
+          current = <int>[];
+        }
+        continue;
+      }
+      if (current.isNotEmpty && maxContinuousGap != null) {
+        final prev = pts[current.last];
+        if (p.timestamp != null &&
+            prev.timestamp != null &&
+            p.timestamp!.difference(prev.timestamp!).abs() >
+                maxContinuousGap!) {
+          segments.add(current);
+          current = <int>[];
+        }
+      }
+      current.add(i);
     }
-
-    final fillPath = Path.from(path)
-      ..lineTo(plotWidth, bottomY)
-      ..lineTo(0, bottomY)
-      ..close();
-
-    final fillPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          color.withValues(alpha: fillAlphaTop),
-          color.withValues(alpha: 0.02),
-          color.withValues(alpha: 0.0),
-        ],
-        stops: const [0.0, 0.72, 1.0],
-      ).createShader(Rect.fromLTWH(0, 0, plotWidth, bottomY))
-      ..style = PaintingStyle.fill;
-    canvas.drawPath(fillPath, fillPaint);
+    if (current.isNotEmpty) segments.add(current);
 
     final glowPaint = Paint()
-      ..color = color.withValues(alpha: AppColors.isDark ? 0.18 : 0.08)
+      ..color = color.withValues(alpha: AppColors.isDark ? 0.16 : 0.08)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 5.5
       ..strokeCap = StrokeCap.round;
-    canvas.drawPath(path, glowPaint);
 
     final strokePaint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round;
-    canvas.drawPath(path, strokePaint);
+
+    final bandPaint = Paint()
+      ..color = color.withValues(alpha: AppColors.isDark ? 0.16 : 0.12)
+      ..style = PaintingStyle.fill;
+
+    for (final seg in segments) {
+      if (seg.length == 1) {
+        final idx = seg.first;
+        canvas.drawCircle(
+          Offset(xFor(idx), getY(pts[idx].value)),
+          2.5,
+          Paint()..color = color,
+        );
+        continue;
+      }
+
+      if (drawBand &&
+          seg.any((i) => pts[i].minValue != null && pts[i].maxValue != null)) {
+        final band = Path();
+        for (var k = 0; k < seg.length; k++) {
+          final i = seg[k];
+          final x = xFor(i);
+          final yMax = getY(pts[i].maxValue ?? pts[i].value);
+          if (k == 0) {
+            band.moveTo(x, yMax);
+          } else {
+            band.lineTo(x, yMax);
+          }
+        }
+        for (var k = seg.length - 1; k >= 0; k--) {
+          final i = seg[k];
+          final x = xFor(i);
+          final yMin = getY(pts[i].minValue ?? pts[i].value);
+          band.lineTo(x, yMin);
+        }
+        band.close();
+        canvas.drawPath(band, bandPaint);
+      }
+
+      final path = Path();
+      final firstX = xFor(seg.first);
+      final lastX = xFor(seg.last);
+      path.moveTo(firstX, getY(pts[seg.first].value));
+      for (var k = 0; k < seg.length - 1; k++) {
+        final i1 = seg[k];
+        final i2 = seg[k + 1];
+        final x1 = xFor(i1);
+        final y1 = getY(pts[i1].value);
+        final x2 = xFor(i2);
+        final y2 = getY(pts[i2].value);
+        final cx = (x1 + x2) / 2;
+        path.cubicTo(cx, y1, cx, y2, x2, y2);
+      }
+
+      final fillPath = Path.from(path)
+        ..lineTo(lastX, bottomY)
+        ..lineTo(firstX, bottomY)
+        ..close();
+
+      final fillPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            color.withValues(alpha: fillAlphaTop),
+            color.withValues(alpha: 0.02),
+            color.withValues(alpha: 0.0),
+          ],
+          stops: const [0.0, 0.72, 1.0],
+        ).createShader(Rect.fromLTWH(0, 0, plotWidth, bottomY))
+        ..style = PaintingStyle.fill;
+
+      canvas.drawPath(fillPath, fillPaint);
+      canvas.drawPath(path, glowPaint);
+      canvas.drawPath(path, strokePaint);
+    }
   }
 
   void _drawDashedHorizontal(
-      Canvas canvas, double x1, double x2, double y, Paint paint) {
+    Canvas canvas,
+    double x1,
+    double x2,
+    double y,
+    Paint paint,
+  ) {
     const dash = 4.0;
     const gap = 4.0;
     var x = x1;
     while (x < x2) {
-      canvas.drawLine(
-        Offset(x, y),
-        Offset(math.min(x + dash, x2), y),
-        paint,
-      );
+      canvas.drawLine(Offset(x, y), Offset(math.min(x + dash, x2), y), paint);
       x += dash + gap;
     }
   }
 
   void _drawDashedVertical(
-      Canvas canvas, double x, double y1, double y2, Paint paint) {
+    Canvas canvas,
+    double x,
+    double y1,
+    double y2,
+    Paint paint,
+  ) {
     const dash = 4.0;
     const gap = 3.5;
     var y = y1;
     while (y < y2) {
-      canvas.drawLine(
-        Offset(x, y),
-        Offset(x, math.min(y + dash, y2)),
-        paint,
-      );
+      canvas.drawLine(Offset(x, y), Offset(x, math.min(y + dash, y2)), paint);
       y += dash + gap;
     }
   }
@@ -757,7 +971,11 @@ class _InteractiveChartPainter extends CustomPainter {
   }
 
   void _drawAxisLabel(
-      Canvas canvas, String text, Offset position, Color color) {
+    Canvas canvas,
+    String text,
+    Offset position,
+    Color color,
+  ) {
     final painter = TextPainter(
       text: TextSpan(
         text: text,

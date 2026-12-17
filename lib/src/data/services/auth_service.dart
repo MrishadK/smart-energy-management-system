@@ -19,10 +19,12 @@ final authStateProvider = StreamProvider<AuthState>((ref) {
   });
   // Seed with current state
   final session = Supabase.instance.client.auth.currentSession;
-  ctrl.add(AuthState(
-    session != null ? AuthChangeEvent.signedIn : AuthChangeEvent.signedOut,
-    session,
-  ));
+  ctrl.add(
+    AuthState(
+      session != null ? AuthChangeEvent.signedIn : AuthChangeEvent.signedOut,
+      session,
+    ),
+  );
   return ctrl.stream;
 });
 
@@ -71,10 +73,7 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    return await _client.auth.signUp(
-      email: email,
-      password: password,
-    );
+    return await _client.auth.signUp(email: email, password: password);
   }
 
   /// Sign out

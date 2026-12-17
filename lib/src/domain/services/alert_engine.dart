@@ -104,27 +104,26 @@ class SystemAlert {
   bool get isActive => resolvedAt == null;
 
   SystemAlert copyWith({DateTime? resolvedAt}) => SystemAlert(
-        id: id,
-        severity: severity,
-        category: category,
-        title: title,
-        explanation: explanation,
-        recommendation: recommendation,
-        triggeredAt: triggeredAt,
-        resolvedAt: resolvedAt ?? this.resolvedAt,
-      );
+    id: id,
+    severity: severity,
+    category: category,
+    title: title,
+    explanation: explanation,
+    recommendation: recommendation,
+    triggeredAt: triggeredAt,
+    resolvedAt: resolvedAt ?? this.resolvedAt,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id.name,
-        'severity': severity.name,
-        'category': category.name,
-        'title': title,
-        'explanation': explanation,
-        'recommendation': recommendation,
-        'triggeredAt': triggeredAt.toUtc().toIso8601String(),
-        if (resolvedAt != null)
-          'resolvedAt': resolvedAt!.toUtc().toIso8601String(),
-      };
+    'id': id.name,
+    'severity': severity.name,
+    'category': category.name,
+    'title': title,
+    'explanation': explanation,
+    'recommendation': recommendation,
+    'triggeredAt': triggeredAt.toUtc().toIso8601String(),
+    if (resolvedAt != null) 'resolvedAt': resolvedAt!.toUtc().toIso8601String(),
+  };
 
   static SystemAlert? fromJson(Map<String, dynamic> json) {
     try {
@@ -241,15 +240,15 @@ class AlertEngine {
     final critLowClear =
         battValid && battV >= thresholds.criticalBatteryVolts + 0.35;
 
-    final low = battValid &&
+    final low =
+        battValid &&
         battV > thresholds.criticalBatteryVolts &&
         battV <= thresholds.lowBatteryVolts;
     final lowClear =
         battValid && (battV >= thresholds.lowBatteryVolts + 0.30 || critLow);
 
     final highV = battValid && battV >= thresholds.highBatteryVolts;
-    final highVClear =
-        battValid && battV <= thresholds.highBatteryVolts - 0.30;
+    final highVClear = battValid && battV <= thresholds.highBatteryVolts - 0.30;
 
     // 2. Battery voltage jitter in rolling window (>= 4 valid samples)
     final validBattSamples = w
@@ -260,36 +259,56 @@ class AlertEngine {
         ? validBattSamples.reduce(math.max) - validBattSamples.reduce(math.min)
         : 0.0;
     final abnormalFluctuation =
-        validBattSamples.length >= 4 && battSpan >= thresholds.batteryJitterSpanVolts;
+        validBattSamples.length >= 4 &&
+        battSpan >= thresholds.batteryJitterSpanVolts;
     final fluctuationClear =
-        validBattSamples.length >= 4 && battSpan <= thresholds.batteryJitterSpanVolts * 0.5;
+        validBattSamples.length >= 4 &&
+        battSpan <= thresholds.batteryJitterSpanVolts * 0.5;
 
     // 3. Repeated invalid sensor readings across rolling window
+    // Ignore expected low-PV divider cutoff at night; flag genuine critical/daytime faults.
+    final solarReport = input.solarReport;
+    final isNight = solarReport?.isNighttime == true;
     final recentSlice = w.length > 6 ? w.sublist(w.length - 6) : w;
     final invalidSensors = recentSlice
-        .where((e) => !e.batteryVoltageValid || e.solarValid == false)
+        .where(
+          (e) => !e.batteryVoltageValid || (!isNight && e.solarValid == false),
+        )
         .length;
     final repeatedInvalid = recentSlice.length >= 3 && invalidSensors >= 3;
-    final invalidCleared =
-        recentSlice.length >= 3 && invalidSensors == 0;
+    final invalidCleared = recentSlice.length >= 3 && invalidSensors == 0;
 
-    // 4. Solar anomalies
-    final solarReport = input.solarReport;
+    // 4. Solar anomalies (never trigger efficiency/low-production alerts at night!)
     final suddenSolarLoss =
+        !isNight &&
         solarReport?.condition == SolarCondition.suspectedShadingOrCloud;
-    final solarLossClear = solarReport != null &&
-        solarReport.condition != SolarCondition.suspectedShadingOrCloud;
+    final solarLossClear =
+        isNight ||
+        (solarReport != null &&
+            solarReport.condition != SolarCondition.suspectedShadingOrCloud);
 
-    final unexpectedSolarVi = hasFreshLive &&
+    final unexpectedSolarVi =
+        hasFreshLive &&
+        t.hasSolarVoltage &&
+        t.hasSolarCurrent &&
         ((t.solarVoltage < 5.0 && t.solarCurrent > 1.5) ||
             (t.solarVoltage > 32.0 && t.solarCurrent > 12.5));
-    final solarViClear = hasFreshLive &&
-        !(t.solarVoltage < 5.0 && t.solarCurrent > 1.5) &&
-        !(t.solarVoltage > 32.0 && t.solarCurrent > 12.5);
+    final solarViClear =
+        hasFreshLive &&
+        !(t.hasSolarVoltage &&
+            t.hasSolarCurrent &&
+            ((t.solarVoltage < 5.0 && t.solarCurrent > 1.5) ||
+                (t.solarVoltage > 32.0 && t.solarCurrent > 12.5)));
 
-    // 5. ADC noise / grounding check (non-zero phantom current at night or extreme jitter)
+    // 5. ADC noise / grounding check (non-zero phantom current when valid at <2V)
     final nightSolarReadings = w
-        .where((e) => e.solarVoltage < 2.0 && e.solarCurrent > 0.35)
+        .where(
+          (e) =>
+              e.hasSolarVoltage &&
+              e.hasSolarCurrent &&
+              e.solarVoltage < 2.0 &&
+              e.solarCurrent > 0.35,
+        )
         .length;
     final adcNoise = w.length >= 4 && nightSolarReadings >= 3;
     final adcNoiseClear = w.length >= 4 && nightSolarReadings == 0;
@@ -299,7 +318,8 @@ class AlertEngine {
     final excessiveLoad =
         hasFreshLive && invLoadW > thresholds.maxInverterContinuousWatts;
     final excessiveLoadClear =
-        hasFreshLive && invLoadW <= thresholds.maxInverterContinuousWatts * 0.85;
+        hasFreshLive &&
+        invLoadW <= thresholds.maxInverterContinuousWatts * 0.85;
 
     // 7. Connectivity & sync rules
     final espAge = input.lastEsp32SeenUtc != null
@@ -309,9 +329,11 @@ class AlertEngine {
         espAge != null && espAge >= thresholds.offlineAfterSeconds;
     final espOnline = espAge != null && espAge < thresholds.staleAfterSeconds;
 
+    final mqttDisabled = t.v6Diagnostics?.mqttEnabled == false;
     final mqttStorm =
+        !mqttDisabled &&
         input.mqttReconnectsInWindow >= thresholds.mqttStormReconnectThreshold;
-    final mqttStable = input.mqttReconnectsInWindow <= 1;
+    final mqttStable = mqttDisabled || input.mqttReconnectsInWindow <= 1;
 
     final supaAge = input.lastSupabaseSyncUtc != null
         ? input.nowUtc.difference(input.lastSupabaseSyncUtc!.toUtc()).inSeconds
@@ -321,13 +343,15 @@ class AlertEngine {
     final supaHealthy = supaAge != null && supaAge < 60;
 
     final relayCmd = input.relayCommandState;
-    final relayFailed = relayCmd != null &&
+    final relayFailed =
+        relayCmd != null &&
         (relayCmd.phase == RelayCommandPhase.failed ||
             relayCmd.phase == RelayCommandPhase.timedOut);
     final relayClear =
         relayCmd != null && relayCmd.phase == RelayCommandPhase.applied;
 
-    final staleData = !espOffline &&
+    final staleData =
+        !espOffline &&
         (fresh == FreshnessStatus.stale || fresh == FreshnessStatus.offline);
     final staleClear = fresh == FreshnessStatus.live;
 
@@ -403,7 +427,8 @@ class AlertEngine {
         category: AlertCategory.electrical,
         title: solarReport?.headline ?? 'Low Solar Production',
         explanation:
-            solarReport?.detail ?? 'Solar output dropped unexpectedly during daylight.',
+            solarReport?.detail ??
+            'Solar output dropped unexpectedly during daylight.',
         recommendation:
             'Check for cloud cover or partial panel shading; verify MC4 connectors if sky is clear.',
         triggered: suddenSolarLoss,
@@ -454,8 +479,7 @@ class AlertEngine {
         severity: AlertSeverity.critical,
         category: AlertCategory.connectivity,
         title: 'ESP32 Gateway Offline',
-        explanation:
-            'No live telemetry received for ${espAge ?? 0}s.',
+        explanation: 'No live telemetry received for ${espAge ?? 0}s.',
         recommendation:
             'Check ESP32 power supply and home Wi-Fi router, or connect via Bluetooth LE backup.',
         triggered: espOffline,
@@ -493,7 +517,8 @@ class AlertEngine {
         severity: AlertSeverity.warning,
         category: AlertCategory.command,
         title: 'Relay Command Not Confirmed',
-        explanation: relayCmd?.message ?? 'Grid relay command failed or timed out.',
+        explanation:
+            relayCmd?.message ?? 'Grid relay command failed or timed out.',
         recommendation:
             'Confirm gateway connectivity and physical relay state before retrying manually.',
         triggered: relayFailed,

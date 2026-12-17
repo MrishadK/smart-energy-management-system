@@ -13,11 +13,7 @@ class Device {
   /// Hardcoded to true now since devices are directly accessed.
   final bool isOwner;
 
-  const Device({
-    required this.deviceId,
-    this.description,
-    this.isOwner = true,
-  });
+  const Device({required this.deviceId, this.description, this.isOwner = true});
 
   /// A human-friendly label: the user's name if set, otherwise a tidy fallback
   /// derived from the hardware id (e.g. `ESP32_MAIN_GATEWAY` → `Main Gateway`).
@@ -29,7 +25,10 @@ class Device {
 
   static String _prettifyId(String id) {
     // Strip a common vendor prefix and title-case the rest.
-    var cleaned = id.replaceFirst(RegExp(r'^(ESP32|KERAVOLT)[_\-]?', caseSensitive: false), '');
+    var cleaned = id.replaceFirst(
+      RegExp(r'^(ESP32|KERAVOLT)[_\-]?', caseSensitive: false),
+      '',
+    );
     cleaned = cleaned.replaceAll(RegExp(r'[_\-]+'), ' ').trim();
     if (cleaned.isEmpty) return 'Keravolt Device';
     return cleaned
@@ -50,11 +49,7 @@ class Device {
     );
   }
 
-  Device copyWith({
-    String? deviceId,
-    String? description,
-    bool? isOwner,
-  }) {
+  Device copyWith({String? deviceId, String? description, bool? isOwner}) {
     return Device(
       deviceId: deviceId ?? this.deviceId,
       description: description ?? this.description,

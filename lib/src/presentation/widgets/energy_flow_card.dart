@@ -51,22 +51,24 @@ class _EnergyFlowCardState extends State<EnergyFlowCard>
   Widget build(BuildContext context) {
     final t = widget.telemetry;
     final acMode = t.acSourceMode(widget.ksebThreshold);
-    final solarActive = t.displaySolarPower > 1;
-    final gridActive = acMode == AcSourceMode.ksebGrid && t.gridPower > 1;
-    final inverterActive = acMode == AcSourceMode.inverter && t.gridPower > 1;
+    final acAssess = t.assessAcSource(widget.ksebThreshold);
+    final solarMeasured = t.hasSolarVoltage && t.hasSolarCurrent;
+    final solarActive = solarMeasured && t.displaySolarPower > 1;
+    final gridActive =
+        acAssess == AcSourceAssessment.ksebLikely && t.gridPower > 1;
+    final inverterActive =
+        acAssess == AcSourceAssessment.inverterLikely && t.gridPower > 1;
     final batteryCharging = widget.batteryTrend == BatteryTrend.charging;
     final batteryDischarging =
         widget.batteryTrend == BatteryTrend.discharging ||
-            (inverterActive && !solarActive);
+        (inverterActive && !solarActive);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
       decoration: BoxDecoration(
         gradient: AppColors.heroGradient,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: AppColors.border,
-        ),
+        border: Border.all(color: AppColors.border),
         boxShadow: AppColors.cardShadow,
       ),
       child: Column(
@@ -80,18 +82,29 @@ class _EnergyFlowCardState extends State<EnergyFlowCard>
                   color: AppColors.primary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(Icons.auto_awesome, color: AppColors.primary, size: 14),
+                child: Icon(
+                  Icons.auto_awesome,
+                  color: AppColors.primary,
+                  size: 14,
+                ),
               ),
               const SizedBox(width: 8),
-              Text('ENERGY FLOW',
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      letterSpacing: 2.0, color: AppColors.textMuted, fontWeight: FontWeight.w600)),
+              Text(
+                'ENERGY FLOW',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  letterSpacing: 2.0,
+                  color: AppColors.textMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               const Spacer(),
               _LivePill(
-                  active: solarActive ||
-                      gridActive ||
-                      inverterActive ||
-                      batteryDischarging),
+                active:
+                    solarActive ||
+                    gridActive ||
+                    inverterActive ||
+                    batteryDischarging,
+              ),
             ],
           ),
           const SizedBox(height: 4),
@@ -117,49 +130,78 @@ class _EnergyFlowCardState extends State<EnergyFlowCard>
                         ),
                       ),
                     ),
-                    // Nodes — use displaySolar* getters.
-                    _node(size, _kSolar,
-                        icon: Icons.wb_sunny_rounded,
-                        color: AppColors.solar,
-                        label: 'Solar',
-                        value: '${t.displaySolarPower.toStringAsFixed(0)} W',
-                        active: solarActive),
-                    _node(size, _kHome,
-                        icon: Icons.home_rounded,
-                        color: AppColors.primary,
-                        label: inverterActive ? 'Inverter AC' : 'Home',
-                        value: t.gridAvailable
-                            ? '${t.gridPower.toStringAsFixed(0)} W'
-                            : '0 W',
-                        active: gridActive ||
-                            inverterActive ||
-                            solarActive ||
-                            batteryDischarging,
-                        big: true),
-                    _node(size, _kBattery,
-                        icon: batteryCharging
-                            ? Icons.battery_charging_full_rounded
-                            : Icons.battery_std_rounded,
-                        color: widget.soc > 0.3
-                            ? AppColors.batteryCharge
-                            : AppColors.warning,
-                        label: batteryCharging
-                            ? 'Charging'
-                            : batteryDischarging
-                                ? 'Discharging'
-                                : 'Standby',
-                        value: '${(widget.soc * 100).toStringAsFixed(0)}%',
-                        active: batteryCharging || batteryDischarging),
-                    _node(size, _kGrid,
-                        icon: Icons.electrical_services_rounded,
-                        color: AppColors.grid,
-                        label: acMode == AcSourceMode.ksebGrid
-                            ? 'KSEB Grid'
-                            : 'KSEB Off',
-                        value: acMode == AcSourceMode.ksebGrid
-                            ? '${t.gridPower.toStringAsFixed(0)} W'
-                            : '0 W',
-                        active: gridActive),
+                    // Nodes — use honest sensor validity & inferred source labels.
+                    _node(
+                      size,
+                      _kSolar,
+                      icon: solarActive
+                          ? Icons.wb_sunny_rounded
+                          : Icons.nights_stay_rounded,
+                      color: solarMeasured
+                          ? AppColors.solar
+                          : AppColors.textMuted,
+                      label: 'Solar',
+                      value: solarMeasured
+                          ? '${t.displaySolarPower.toStringAsFixed(0)} W'
+                          : 'Unavail.',
+                      active: solarActive,
+                    ),
+                    _node(
+                      size,
+                      _kHome,
+                      icon: Icons.home_rounded,
+                      color: AppColors.primary,
+                      label: acAssess == AcSourceAssessment.off
+                          ? 'Home (Off)'
+                          : acAssess.label,
+                      value: t.gridValid == false
+                          ? 'Unavail.'
+                          : t.gridAvailable
+                          ? '${t.gridPower.toStringAsFixed(0)} W'
+                          : '0 W',
+                      active:
+                          gridActive ||
+                          inverterActive ||
+                          solarActive ||
+                          batteryDischarging,
+                      big: true,
+                    ),
+                    _node(
+                      size,
+                      _kBattery,
+                      icon: batteryCharging
+                          ? Icons.battery_charging_full_rounded
+                          : Icons.battery_std_rounded,
+                      color: t.batteryVoltageValid
+                          ? (widget.soc > 0.3
+                                ? AppColors.batteryCharge
+                                : AppColors.warning)
+                          : AppColors.textMuted,
+                      label: batteryCharging
+                          ? 'Charging'
+                          : batteryDischarging
+                          ? 'Discharging'
+                          : 'Standby',
+                      value: t.batteryVoltageValid
+                          ? '${(widget.soc * 100).toStringAsFixed(0)}%'
+                          : 'Unavail.',
+                      active: batteryCharging || batteryDischarging,
+                    ),
+                    _node(
+                      size,
+                      _kGrid,
+                      icon: Icons.electrical_services_rounded,
+                      color: AppColors.grid,
+                      label: acAssess == AcSourceAssessment.ksebLikely
+                          ? 'KSEB likely'
+                          : (acAssess == AcSourceAssessment.inverterLikely
+                                ? 'Inv. likely'
+                                : acAssess.label),
+                      value: acMode == AcSourceMode.ksebGrid
+                          ? '${t.gridPower.toStringAsFixed(0)} W'
+                          : '0 W',
+                      active: gridActive,
+                    ),
                   ],
                 );
               },
@@ -208,8 +250,12 @@ class _EnergyFlowCardState extends State<EnergyFlowCard>
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                         colors: [
-                          color.withValues(alpha: AppColors.isDark ? 0.22 : 0.15),
-                          color.withValues(alpha: AppColors.isDark ? 0.10 : 0.06),
+                          color.withValues(
+                            alpha: AppColors.isDark ? 0.22 : 0.15,
+                          ),
+                          color.withValues(
+                            alpha: AppColors.isDark ? 0.10 : 0.06,
+                          ),
                         ],
                       )
                     : null,
@@ -223,29 +269,40 @@ class _EnergyFlowCardState extends State<EnergyFlowCard>
                 boxShadow: active
                     ? [
                         BoxShadow(
-                          color: color.withValues(alpha: AppColors.isDark ? 0.30 : 0.12),
+                          color: color.withValues(
+                            alpha: AppColors.isDark ? 0.30 : 0.12,
+                          ),
                           blurRadius: 20,
                           spreadRadius: 2,
                         ),
                       ]
                     : [],
               ),
-              child: Icon(icon,
-                  color: active ? color : AppColors.textMuted,
-                  size: big ? 30 : 24),
+              child: Icon(
+                icon,
+                color: active ? color : AppColors.textMuted,
+                size: big ? 30 : 24,
+              ),
             ),
             const SizedBox(height: 5),
-            Text(value,
-                style: GoogleFonts.jetBrainsMono(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textPrimary,
-                    fontFeatures: const [FontFeature.tabularFigures()])),
-            Text(label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(
-                    fontSize: 10, color: AppColors.textMuted)),
+            Text(
+              value,
+              style: GoogleFonts.jetBrainsMono(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.inter(
+                fontSize: 10,
+                color: AppColors.textMuted,
+              ),
+            ),
           ],
         ),
       ),
@@ -265,10 +322,7 @@ class _LivePill extends StatelessWidget {
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: color.withValues(alpha: 0.2),
-          width: 0.5,
-        ),
+        border: Border.all(color: color.withValues(alpha: 0.2), width: 0.5),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -280,16 +334,24 @@ class _LivePill extends StatelessWidget {
               color: color,
               shape: BoxShape.circle,
               boxShadow: active
-                  ? [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 4)]
+                  ? [
+                      BoxShadow(
+                        color: color.withValues(alpha: 0.5),
+                        blurRadius: 4,
+                      ),
+                    ]
                   : [],
             ),
           ),
           const SizedBox(width: 5),
-          Text(active ? 'Active' : 'Idle',
-              style: GoogleFonts.inter(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: color)),
+          Text(
+            active ? 'Active' : 'Idle',
+            style: GoogleFonts.inter(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
         ],
       ),
     );
@@ -323,7 +385,9 @@ class _FlowPainter extends CustomPainter {
 
     // Base (inactive) connectors — dashed look via low-opacity lines.
     final base = Paint()
-      ..color = AppColors.border.withValues(alpha: AppColors.isDark ? 0.25 : 0.35)
+      ..color = AppColors.border.withValues(
+        alpha: AppColors.isDark ? 0.25 : 0.35,
+      )
       ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
     canvas.drawLine(solar, home, base);

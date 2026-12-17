@@ -9,7 +9,7 @@ import '../themes/app_theme.dart';
 
 /// Animated arc gauge for displaying real-time power output with gradient glow
 class PowerGauge extends ConsumerStatefulWidget {
-  final double watts;
+  final double? watts;
   final double maxWatts;
   final double size;
 
@@ -41,14 +41,14 @@ class _PowerGaugeState extends ConsumerState<PowerGauge>
       parent: _controller,
       curve: Curves.easeOutCubic,
     );
-    _previousWatts = widget.watts;
+    _previousWatts = widget.watts ?? 0;
   }
 
   @override
   void didUpdateWidget(covariant PowerGauge oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.watts != widget.watts) {
-      _previousWatts = oldWidget.watts;
+      _previousWatts = oldWidget.watts ?? 0;
       _controller
         ..reset()
         ..forward();
@@ -87,7 +87,7 @@ class _PowerGaugeState extends ConsumerState<PowerGauge>
 }
 
 class _PowerGaugePainter extends CustomPainter {
-  final double watts;
+  final double? watts;
   final double maxWatts;
   final Animation<double> animation;
   final double previousWatts;
@@ -135,7 +135,9 @@ class _PowerGaugePainter extends CustomPainter {
     );
 
     // Animated foreground arc with premium gradient
-    final animatedWatts = previousWatts + (watts - previousWatts) * animation.value;
+    final targetWatts = watts ?? 0.0;
+    final animatedWatts =
+        previousWatts + (targetWatts - previousWatts) * animation.value;
     final progress = (animatedWatts / maxWatts).clamp(0.0, 1.0);
     final sweepAngle = math.pi * progress;
 
@@ -160,13 +162,7 @@ class _PowerGaugePainter extends CustomPainter {
         ..strokeWidth = 18
         ..strokeCap = StrokeCap.round;
 
-      canvas.drawArc(
-        rect,
-        math.pi,
-        sweepAngle,
-        false,
-        foregroundArcPaint,
-      );
+      canvas.drawArc(rect, math.pi, sweepAngle, false, foregroundArcPaint);
 
       // Add a subtle outer neon glow overlay
       final glowPaint = Paint()
@@ -174,13 +170,7 @@ class _PowerGaugePainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 30
         ..strokeCap = StrokeCap.round;
-      canvas.drawArc(
-        rect,
-        math.pi,
-        sweepAngle,
-        false,
-        glowPaint,
-      );
+      canvas.drawArc(rect, math.pi, sweepAngle, false, glowPaint);
     }
 
     // Inner decorative ring
@@ -203,8 +193,14 @@ class _PowerGaugePainter extends CustomPainter {
       final outerR = radius + 14;
       final innerR = radius + 8;
       final isMajor = i % 5 == 0;
-      final outer = Offset(center.dx + outerR * math.cos(angle), center.dy + outerR * math.sin(angle));
-      final inner = Offset(center.dx + innerR * math.cos(angle), center.dy + innerR * math.sin(angle));
+      final outer = Offset(
+        center.dx + outerR * math.cos(angle),
+        center.dy + outerR * math.sin(angle),
+      );
+      final inner = Offset(
+        center.dx + innerR * math.cos(angle),
+        center.dy + innerR * math.sin(angle),
+      );
       canvas.drawLine(
         inner,
         outer,
@@ -223,7 +219,11 @@ class _PowerGaugePainter extends CustomPainter {
 
     final iconPainter = TextPainter(
       text: TextSpan(
-        text: String.fromCharCode(isNight ? Icons.nightlight_round.codePoint : Icons.wb_sunny_rounded.codePoint),
+        text: String.fromCharCode(
+          isNight
+              ? Icons.nightlight_round.codePoint
+              : Icons.wb_sunny_rounded.codePoint,
+        ),
         style: TextStyle(
           fontSize: 18,
           fontFamily: Icons.wb_sunny_rounded.fontFamily,
@@ -238,15 +238,43 @@ class _PowerGaugePainter extends CustomPainter {
       Offset(iconX - iconPainter.width / 2, iconY - iconPainter.height / 2),
     );
 
-    // Wattage Value
+    // Wattage Value (or Unavailable if null)
+    if (watts == null) {
+      final unavailPainter = TextPainter(
+        text: TextSpan(
+          text: 'Unavailable',
+          style: GoogleFonts.inter(
+            color: borderColor,
+            fontSize: radius * 0.22,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      unavailPainter.paint(
+        canvas,
+        Offset(
+          center.dx - unavailPainter.width / 2,
+          center.dy - unavailPainter.height - 18,
+        ),
+      );
+      return;
+    }
+
     final textStyle = GoogleFonts.jetBrainsMono(
       color: textColor,
       fontSize: radius * 0.34,
       fontWeight: FontWeight.w800,
       letterSpacing: -1.0,
     );
-    final textSpan = TextSpan(text: animatedWatts.toStringAsFixed(1), style: textStyle);
-    final textPainter = TextPainter(text: textSpan, textDirection: TextDirection.ltr);
+    final textSpan = TextSpan(
+      text: animatedWatts.toStringAsFixed(1),
+      style: textStyle,
+    );
+    final textPainter = TextPainter(
+      text: textSpan,
+      textDirection: TextDirection.ltr,
+    );
     textPainter.layout();
 
     final unitSpan = TextSpan(
@@ -257,16 +285,16 @@ class _PowerGaugePainter extends CustomPainter {
         fontWeight: FontWeight.w800,
       ),
     );
-    final unitPainter = TextPainter(text: unitSpan, textDirection: TextDirection.ltr);
+    final unitPainter = TextPainter(
+      text: unitSpan,
+      textDirection: TextDirection.ltr,
+    );
     unitPainter.layout();
 
     final totalWidth = textPainter.width + 6 + unitPainter.width;
     final startX = center.dx - totalWidth / 2;
 
-    final textOffset = Offset(
-      startX,
-      center.dy - textPainter.height - 14,
-    );
+    final textOffset = Offset(startX, center.dy - textPainter.height - 14);
     textPainter.paint(canvas, textOffset);
 
     final unitOffset = Offset(
@@ -278,6 +306,8 @@ class _PowerGaugePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PowerGaugePainter old) {
-    return watts != old.watts || maxWatts != old.maxWatts || primaryColor != old.primaryColor;
+    return watts != old.watts ||
+        maxWatts != old.maxWatts ||
+        primaryColor != old.primaryColor;
   }
 }

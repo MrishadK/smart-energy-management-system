@@ -97,8 +97,12 @@ class AlertMonitorNotifier extends Notifier<AlertsViewState> {
     );
 
     final prevHistoryCount = _engine.history.length;
-    final newlyTriggered = _engine.evaluate(input, thresholds: state.thresholds);
-    final changed = newlyTriggered.isNotEmpty ||
+    final newlyTriggered = _engine.evaluate(
+      input,
+      thresholds: state.thresholds,
+    );
+    final changed =
+        newlyTriggered.isNotEmpty ||
         _engine.history.length != prevHistoryCount ||
         _engine.activeAlerts.length != state.activeAlerts.length;
 
@@ -167,5 +171,5 @@ class AlertMonitorNotifier extends Notifier<AlertsViewState> {
 
 final alertMonitorStateProvider =
     NotifierProvider<AlertMonitorNotifier, AlertsViewState>(
-  AlertMonitorNotifier.new,
-);
+      AlertMonitorNotifier.new,
+    );

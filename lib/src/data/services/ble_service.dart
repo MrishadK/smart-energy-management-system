@@ -105,16 +105,15 @@ class BleServiceNotifier extends Notifier<BleProvisioningState> {
           final name = r.advertisementData.advName;
           // Accept devices with "Keravolt" in name or matching service UUID
           if (name.toLowerCase().contains('keravolt') ||
-              r.advertisementData.serviceUuids
-                  .any((u) => u.toString().toLowerCase() == kWifiProvServiceUuid)) {
+              r.advertisementData.serviceUuids.any(
+                (u) => u.toString().toLowerCase() == kWifiProvServiceUuid,
+              )) {
             devices[r.device.remoteId.str] = KeravoltDevice(
               device: r.device,
               name: name.isNotEmpty ? name : 'Keravolt Device',
               rssi: r.rssi,
             );
-            state = state.copyWith(
-              discoveredDevices: devices.values.toList(),
-            );
+            state = state.copyWith(discoveredDevices: devices.values.toList());
           }
         }
       });
@@ -247,8 +246,10 @@ class BleServiceNotifier extends Notifier<BleProvisioningState> {
           String? deviceId;
           if (_cmdChar != null) {
             try {
-              await _cmdChar!
-                  .write(utf8.encode('GET_ID'), withoutResponse: false);
+              await _cmdChar!.write(
+                utf8.encode('GET_ID'),
+                withoutResponse: false,
+              );
               await Future.delayed(const Duration(milliseconds: 500));
               final idVal = await _statusChar!.read();
               final idStr = utf8.decode(idVal).trim();
@@ -309,10 +310,12 @@ class BleServiceNotifier extends Notifier<BleProvisioningState> {
 
 final bleServiceProvider =
     NotifierProvider<BleServiceNotifier, BleProvisioningState>(() {
-  return BleServiceNotifier();
-});
+      return BleServiceNotifier();
+    });
 
 /// Bluetooth adapter state
-final bluetoothAdapterStateProvider = StreamProvider<BluetoothAdapterState>((ref) {
+final bluetoothAdapterStateProvider = StreamProvider<BluetoothAdapterState>((
+  ref,
+) {
   return FlutterBluePlus.adapterState;
 });

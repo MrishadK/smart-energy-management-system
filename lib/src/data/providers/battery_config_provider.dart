@@ -63,10 +63,7 @@ class BatteryConfigNotifier extends AsyncNotifier<BatteryConfig> {
   Future<void> setChemistry(BatteryChemistry chem) async {
     final curr = state.value ?? const BatteryConfig();
     await updateConfig(
-      curr.copyWith(
-        chemistry: chem,
-        peukertExponent: chem.defaultPeukert,
-      ),
+      curr.copyWith(chemistry: chem, peukertExponent: chem.defaultPeukert),
     );
   }
 
@@ -84,11 +81,13 @@ class BatteryConfigNotifier extends AsyncNotifier<BatteryConfig> {
 
   Future<void> setPanelTiltEfficiency(double eff) async {
     final curr = state.value ?? const BatteryConfig();
-    await updateConfig(curr.copyWith(panelTiltEfficiency: eff.clamp(0.4, 1.05)));
+    await updateConfig(
+      curr.copyWith(panelTiltEfficiency: eff.clamp(0.4, 1.05)),
+    );
   }
 }
 
 final batteryConfigProvider =
     AsyncNotifierProvider<BatteryConfigNotifier, BatteryConfig>(() {
-  return BatteryConfigNotifier();
-});
+      return BatteryConfigNotifier();
+    });

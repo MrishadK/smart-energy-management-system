@@ -9,7 +9,6 @@ import '../../themes/app_theme.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/settings_scaffold.dart';
 
-
 class DevicesScreen extends ConsumerWidget {
   const DevicesScreen({super.key});
 
@@ -44,11 +43,16 @@ class DevicesScreen extends ConsumerWidget {
           loading: () => Padding(
             padding: const EdgeInsets.all(32),
             child: Center(
-                child: CircularProgressIndicator(
-                    color: AppColors.primary, strokeWidth: 2)),
+              child: CircularProgressIndicator(
+                color: AppColors.primary,
+                strokeWidth: 2,
+              ),
+            ),
           ),
-          error: (_, __) => Text('Unable to load devices',
-              style: TextStyle(color: AppColors.error)),
+          error: (_, __) => Text(
+            'Unable to load devices',
+            style: TextStyle(color: AppColors.error),
+          ),
         ),
       ],
     );
@@ -61,9 +65,13 @@ class DevicesScreen extends ConsumerWidget {
       builder: (dc) => AlertDialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Rename device',
-            style: GoogleFonts.inter(
-                fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+        title: Text(
+          'Rename device',
+          style: GoogleFonts.inter(
+            fontWeight: FontWeight.w800,
+            color: AppColors.textPrimary,
+          ),
+        ),
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -73,15 +81,18 @@ class DevicesScreen extends ConsumerWidget {
             filled: true,
             fillColor: AppColors.secondarySurface,
             border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide.none),
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide.none,
+            ),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dc).pop(),
-            child: Text('Cancel',
-                style: TextStyle(color: AppColors.textSecondary)),
+            child: Text(
+              'Cancel',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
           ),
           ElevatedButton(
             onPressed: () async {
@@ -93,13 +104,16 @@ class DevicesScreen extends ConsumerWidget {
                     .read(deviceActionsProvider)
                     .renameDevice(deviceId: d.deviceId, name: name);
               } catch (e) {
-                if (context.mounted) _toast(context, e.toString(), isError: true);
+                if (context.mounted) {
+                  _toast(context, e.toString(), isError: true);
+                }
               }
             },
             style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: AppColors.textOnPrimary,
-                elevation: 0),
+              backgroundColor: AppColors.primary,
+              foregroundColor: AppColors.textOnPrimary,
+              elevation: 0,
+            ),
             child: const Text('Save'),
           ),
         ],
@@ -107,14 +121,14 @@ class DevicesScreen extends ConsumerWidget {
     );
   }
 
-
-
   void _toast(BuildContext context, String msg, {bool isError = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg.replaceAll('Exception: ', '')),
-      backgroundColor: isError ? AppColors.error : AppColors.success,
-      behavior: SnackBarBehavior.floating,
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg.replaceAll('Exception: ', '')),
+        backgroundColor: isError ? AppColors.error : AppColors.success,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 }
 
@@ -149,8 +163,11 @@ class _DeviceCard extends StatelessWidget {
                     color: AppColors.primary.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Icon(Icons.developer_board_rounded,
-                      color: AppColors.primary, size: 22),
+                  child: Icon(
+                    Icons.developer_board_rounded,
+                    color: AppColors.primary,
+                    size: 22,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -160,27 +177,37 @@ class _DeviceCard extends StatelessWidget {
                       Row(
                         children: [
                           Flexible(
-                            child: Text(device.name,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.inter(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.textPrimary)),
+                            child: Text(
+                              device.name,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
                           ),
                           if (isActive) ...[
                             const SizedBox(width: 8),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
                               decoration: BoxDecoration(
-                                color: AppColors.primary.withValues(alpha: 0.12),
+                                color: AppColors.primary.withValues(
+                                  alpha: 0.12,
+                                ),
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: Text('Active',
-                                  style: GoogleFonts.inter(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.primary)),
+                              child: Text(
+                                'Active',
+                                style: GoogleFonts.inter(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.primary,
+                                ),
+                              ),
                             ),
                           ],
                         ],
@@ -190,7 +217,9 @@ class _DeviceCard extends StatelessWidget {
                         'Device ID • ${device.deviceId}',
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.inter(
-                            fontSize: 11, color: AppColors.textMuted),
+                          fontSize: 11,
+                          color: AppColors.textMuted,
+                        ),
                       ),
                     ],
                   ),
@@ -201,11 +230,19 @@ class _DeviceCard extends StatelessWidget {
             Row(
               children: [
                 if (!isActive)
-                  _actionChip(Icons.check_circle_outline_rounded, 'Set active',
-                      onSelect, AppColors.primary),
+                  _actionChip(
+                    Icons.check_circle_outline_rounded,
+                    'Set active',
+                    onSelect,
+                    AppColors.primary,
+                  ),
                 if (device.isOwner) ...[
-                  _actionChip(Icons.edit_outlined, 'Rename', onRename,
-                      AppColors.textSecondary),
+                  _actionChip(
+                    Icons.edit_outlined,
+                    'Rename',
+                    onRename,
+                    AppColors.textSecondary,
+                  ),
                 ],
               ],
             ),
@@ -216,7 +253,11 @@ class _DeviceCard extends StatelessWidget {
   }
 
   Widget _actionChip(
-      IconData icon, String label, VoidCallback onTap, Color color) {
+    IconData icon,
+    String label,
+    VoidCallback onTap,
+    Color color,
+  ) {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: GestureDetector(
@@ -233,11 +274,14 @@ class _DeviceCard extends StatelessWidget {
             children: [
               Icon(icon, size: 14, color: color),
               const SizedBox(width: 5),
-              Text(label,
-                  style: GoogleFonts.inter(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: color)),
+              Text(
+                label,
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
             ],
           ),
         ),
@@ -256,19 +300,29 @@ class _EmptyDevices extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 24),
         child: Column(
           children: [
-            Icon(Icons.devices_other_rounded,
-                color: AppColors.textMuted, size: 44),
+            Icon(
+              Icons.devices_other_rounded,
+              color: AppColors.textMuted,
+              size: 44,
+            ),
             const SizedBox(height: 12),
-            Text('No devices yet',
-                style: GoogleFonts.inter(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary)),
+            Text(
+              'No devices yet',
+              style: GoogleFonts.inter(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
             const SizedBox(height: 6),
-            Text('Add your Keravolt gateway to start monitoring.',
-                textAlign: TextAlign.center,
-                style:
-                    GoogleFonts.inter(fontSize: 13, color: AppColors.textMuted)),
+            Text(
+              'Add your Keravolt gateway to start monitoring.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                color: AppColors.textMuted,
+              ),
+            ),
           ],
         ),
       ),

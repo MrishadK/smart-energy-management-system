@@ -158,8 +158,8 @@ class WebSocketService extends AsyncNotifier<SolarTelemetry> {
 /// Provider for WebSocket service
 final webSocketServiceProvider =
     AsyncNotifierProvider<WebSocketService, SolarTelemetry>(
-  WebSocketService.new,
-);
+      WebSocketService.new,
+    );
 
 /// Provider for connection status based on WebSocket state
 final connectionStatusProvider = Provider<ConnectionStatus>((ref) {

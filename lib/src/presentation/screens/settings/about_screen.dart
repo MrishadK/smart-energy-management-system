@@ -27,25 +27,31 @@ class AboutScreen extends StatelessWidget {
               RichText(
                 text: TextSpan(
                   style: GoogleFonts.inter(
-                      fontSize: 30,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.0),
+                    fontSize: 30,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.0,
+                  ),
                   children: [
                     TextSpan(
-                        text: 'Kera',
-                        style: TextStyle(color: AppColors.primary)),
+                      text: 'Kera',
+                      style: TextStyle(color: AppColors.primary),
+                    ),
                     TextSpan(
-                        text: 'Volt',
-                        style: TextStyle(color: AppColors.textPrimary)),
+                      text: 'Volt',
+                      style: TextStyle(color: AppColors.textPrimary),
+                    ),
                   ],
                 ),
               ),
               const SizedBox(height: 6),
-              Text('Solar Energy Monitor',
-                  style: GoogleFonts.inter(
-                      fontSize: 13,
-                      color: AppColors.textMuted,
-                      letterSpacing: 1.0)),
+              Text(
+                'Solar Energy Monitor',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  color: AppColors.textMuted,
+                  letterSpacing: 1.0,
+                ),
+              ),
             ],
           ),
         ),
@@ -57,7 +63,7 @@ class AboutScreen extends StatelessWidget {
               _divider(),
               _row('Platform', 'Keravolt IoT'),
               _divider(),
-              _row('Backend', 'Supabase + MQTT Cloud'),
+              _row('Backend', 'Supabase Realtime + MQTT'),
               _divider(),
               _row('Device Target', 'ESP32 MPPT Gateway'),
               _divider(),
@@ -75,13 +81,18 @@ class AboutScreen extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label,
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-        Text(value,
-            style: TextStyle(
-                fontWeight: FontWeight.w500,
-                color: AppColors.textPrimary,
-                fontSize: 13)),
+        Text(
+          label,
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontWeight: FontWeight.w500,
+            color: AppColors.textPrimary,
+            fontSize: 13,
+          ),
+        ),
       ],
     );
   }
