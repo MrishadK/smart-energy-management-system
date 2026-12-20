@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../providers/alert_provider.dart';
+import 'native_live_notification_bridge.dart';
 
 /// Local (on-device) notifications driven by the debounced [AlertEngine].
 class NotificationService {
@@ -17,7 +18,10 @@ class NotificationService {
 
   static const _channelId = 'keravolt_alerts';
   static const _channelName = 'Keravolt Alerts';
+  static const _liveChannelId = 'keravolt_live';
+  static const _liveChannelName = 'Live Telemetry';
 
+  static const _idLive = 1000;
   static const _idBattery = 1001;
   static const _idOffline = 1002;
 
@@ -48,6 +52,18 @@ class NotificationService {
             _channelName,
             description: 'Battery, connectivity and fault alerts',
             importance: Importance.high,
+          ),
+        );
+        await android.createNotificationChannel(
+          const AndroidNotificationChannel(
+            _liveChannelId,
+            _liveChannelName,
+            description:
+                'Ongoing silent status showing AC load, solar voltage and production',
+            importance: Importance.low,
+            playSound: false,
+            enableVibration: false,
+            showBadge: false,
           ),
         );
         await android.requestNotificationsPermission();
@@ -112,22 +128,108 @@ class NotificationService {
       '$deviceName stopped reporting telemetry. Check power and Wi-Fi.',
     );
   }
+
+  /// Displays or refreshes a silent ongoing notification with live AC load,
+  /// solar voltage, and solar production while the app process is active.
+  Future<void> showLiveTelemetry({
+    required double? acWatts,
+    required double? acVolts,
+    required double? solarVolts,
+    required double? solarWatts,
+    required String sourceLabel,
+    required bool isNight,
+    String? linkLabel,
+  }) async {
+    if (!_ready) await init();
+    final acPart = acWatts == null
+        ? 'AC: Unavailable'
+        : (acVolts != null && acVolts > 5.0
+              ? 'AC: ${acWatts.toStringAsFixed(0)} W (${acVolts.toStringAsFixed(0)} V · $sourceLabel)'
+              : 'AC: 0 W (Off)');
+    final pvVPart = solarVolts == null
+        ? (isNight ? '0.0 V' : 'Unavail.')
+        : '${solarVolts.toStringAsFixed(1)} V';
+    final pvWPart = solarWatts == null
+        ? (isNight ? '0 W (Night)' : 'Unavail.')
+        : (isNight && solarWatts < 1.0
+              ? '0 W (Night)'
+              : '${solarWatts.toStringAsFixed(0)} W');
+    final suffix = (linkLabel != null && linkLabel.isNotEmpty)
+        ? ' · $linkLabel'
+        : '';
+    final body = 'Solar: $pvVPart · $pvWPart$suffix';
+
+    try {
+      await _plugin.show(
+        id: _idLive,
+        title: acPart,
+        body: body,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _liveChannelId,
+            _liveChannelName,
+            channelDescription:
+                'Ongoing silent status showing AC load, solar voltage and production',
+            importance: Importance.low,
+            priority: Priority.low,
+            ongoing: true,
+            autoCancel: false,
+            onlyAlertOnce: true,
+            silent: true,
+            playSound: false,
+            enableVibration: false,
+            showWhen: true,
+            color: Color(0xFF10B981),
+            icon: '@mipmap/ic_launcher',
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: false,
+            presentSound: false,
+            presentBadge: false,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Live notification update failed: $e');
+    }
+  }
+
+  Future<void> cancelLiveTelemetry() async {
+    try {
+      await _plugin.cancel(id: _idLive);
+    } catch (e) {
+      debugPrint('Live notification cancel failed: $e');
+    }
+  }
 }
 
 class AlertSettings {
   final bool battery;
   final bool offline;
-  const AlertSettings({this.battery = true, this.offline = true});
+  final bool liveNotification;
 
-  AlertSettings copyWith({bool? battery, bool? offline}) => AlertSettings(
+  const AlertSettings({
+    this.battery = true,
+    this.offline = false,
+    this.liveNotification = true,
+  });
+
+  AlertSettings copyWith({
+    bool? battery,
+    bool? offline,
+    bool? liveNotification,
+  }) => AlertSettings(
     battery: battery ?? this.battery,
     offline: offline ?? this.offline,
+    liveNotification: liveNotification ?? this.liveNotification,
   );
 }
 
 class AlertSettingsNotifier extends Notifier<AlertSettings> {
   static const _kBattery = 'alert_battery';
   static const _kOffline = 'alert_offline';
+  static const _kOfflineDefaultV2 = 'alert_offline_default_v2';
+  static const _kLive = 'alert_live_notification';
 
   @override
   AlertSettings build() {
@@ -137,9 +239,20 @@ class AlertSettingsNotifier extends Notifier<AlertSettings> {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
+    // Ensure upgrading users also get "Device offline" turned off by default once.
+    final migrated = prefs.getBool(_kOfflineDefaultV2) ?? false;
+    bool offlineVal;
+    if (!migrated) {
+      offlineVal = false;
+      await prefs.setBool(_kOffline, false);
+      await prefs.setBool(_kOfflineDefaultV2, true);
+    } else {
+      offlineVal = prefs.getBool(_kOffline) ?? false;
+    }
     state = AlertSettings(
       battery: prefs.getBool(_kBattery) ?? true,
-      offline: prefs.getBool(_kOffline) ?? true,
+      offline: offlineVal,
+      liveNotification: prefs.getBool(_kLive) ?? true,
     );
   }
 
@@ -150,7 +263,18 @@ class AlertSettingsNotifier extends Notifier<AlertSettings> {
 
   Future<void> setOffline(bool v) async {
     state = state.copyWith(offline: v);
-    (await SharedPreferences.getInstance()).setBool(_kOffline, v);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kOffline, v);
+    await prefs.setBool(_kOfflineDefaultV2, true);
+  }
+
+  Future<void> setLiveNotification(bool v) async {
+    state = state.copyWith(liveNotification: v);
+    await (await SharedPreferences.getInstance()).setBool(_kLive, v);
+    if (!v) {
+      await NativeLiveNotificationBridge.stop();
+      await NotificationService.instance.cancelLiveTelemetry();
+    }
   }
 }
 

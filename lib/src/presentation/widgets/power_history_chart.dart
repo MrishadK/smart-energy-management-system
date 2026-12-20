@@ -66,7 +66,7 @@ class PowerHistoryChart extends StatefulWidget {
     this.referenceValue,
     this.referenceLabel,
     this.maxContinuousGap,
-    this.showMinMaxBand = true,
+    this.showMinMaxBand = false,
     this.enableZoom = false,
     this.onSelectionChanged,
   });
@@ -855,7 +855,7 @@ class _InteractiveChartPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
 
     final bandPaint = Paint()
-      ..color = color.withValues(alpha: AppColors.isDark ? 0.16 : 0.12)
+      ..color = color.withValues(alpha: AppColors.isDark ? 0.10 : 0.08)
       ..style = PaintingStyle.fill;
 
     for (final seg in segments) {
@@ -863,8 +863,8 @@ class _InteractiveChartPainter extends CustomPainter {
         final idx = seg.first;
         canvas.drawCircle(
           Offset(xFor(idx), getY(pts[idx].value)),
-          2.5,
-          Paint()..color = color,
+          2.0,
+          Paint()..color = color.withValues(alpha: 0.8),
         );
         continue;
       }
@@ -879,14 +879,26 @@ class _InteractiveChartPainter extends CustomPainter {
           if (k == 0) {
             band.moveTo(x, yMax);
           } else {
-            band.lineTo(x, yMax);
+            final prevI = seg[k - 1];
+            final prevX = xFor(prevI);
+            final prevY = getY(pts[prevI].maxValue ?? pts[prevI].value);
+            final cx = (prevX + x) / 2;
+            band.cubicTo(cx, prevY, cx, yMax, x, yMax);
           }
         }
         for (var k = seg.length - 1; k >= 0; k--) {
           final i = seg[k];
           final x = xFor(i);
           final yMin = getY(pts[i].minValue ?? pts[i].value);
-          band.lineTo(x, yMin);
+          if (k == seg.length - 1) {
+            band.lineTo(x, yMin);
+          } else {
+            final nextI = seg[k + 1];
+            final nextX = xFor(nextI);
+            final nextY = getY(pts[nextI].minValue ?? pts[nextI].value);
+            final cx = (nextX + x) / 2;
+            band.cubicTo(cx, nextY, cx, yMin, x, yMin);
+          }
         }
         band.close();
         canvas.drawPath(band, bandPaint);
@@ -964,7 +976,10 @@ class _InteractiveChartPainter extends CustomPainter {
   }
 
   String _fmtAxisNum(double v) {
-    if (v.abs() >= 100 || fractionDigits == 0) {
+    if (v.abs() >= 10000) {
+      return '${(v / 1000).toStringAsFixed(0)}k';
+    }
+    if (v.abs() >= 50 || fractionDigits == 0) {
       return v.toStringAsFixed(0);
     }
     return v.toStringAsFixed(1);
@@ -993,7 +1008,8 @@ class _InteractiveChartPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _InteractiveChartPainter old) {
     return old.selectedIndex != selectedIndex ||
-        old.points.length != points.length ||
+        old.points != points ||
+        old.showMinMaxBand != showMinMaxBand ||
         old.lineColor != lineColor ||
         old.borderColor != borderColor ||
         (points.isNotEmpty &&

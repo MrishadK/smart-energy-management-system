@@ -437,12 +437,54 @@ final selectedHistoryDateProvider =
       SelectedHistoryDateNotifier.new,
     );
 
-/// Selected span in days ending at [selectedHistoryDateProvider]: 1, 7, or 30.
+/// Time windows for interactive Graphs tab (`10m` up to full `60d` history).
+enum GraphTimeWindow {
+  min10(Duration(minutes: 10), '10 Min', 10),
+  min30(Duration(minutes: 30), '30 Min', 20),
+  hr1(Duration(hours: 1), '1 Hr', 45),
+  hr3(Duration(hours: 3), '3 Hr', 90),
+  hr6(Duration(hours: 6), '6 Hr', 180),
+  hr12(Duration(hours: 12), '12 Hr', 240),
+  hr24(Duration(hours: 24), '24 Hr', 300),
+  day7(Duration(days: 7), '7 Days', 1800),
+  day30(Duration(days: 30), '30 Days', 7200),
+  all(Duration(days: 60), 'All', 14400);
+
+  final Duration duration;
+  final String label;
+  final int bucketSeconds;
+  const GraphTimeWindow(this.duration, this.label, this.bucketSeconds);
+
+  Duration get maxContinuousGap {
+    if (duration <= const Duration(hours: 1)) return const Duration(minutes: 3);
+    if (duration <= const Duration(hours: 12)) {
+      return const Duration(minutes: 15);
+    }
+    if (duration <= const Duration(hours: 24)) {
+      return const Duration(minutes: 30);
+    }
+    if (duration <= const Duration(days: 7)) return const Duration(hours: 3);
+    return const Duration(hours: 8);
+  }
+}
+
+class SelectedGraphWindowNotifier extends Notifier<GraphTimeWindow> {
+  @override
+  GraphTimeWindow build() => GraphTimeWindow.hr1;
+  void setWindow(GraphTimeWindow w) => state = w;
+}
+
+final selectedGraphWindowProvider =
+    NotifierProvider<SelectedGraphWindowNotifier, GraphTimeWindow>(
+      SelectedGraphWindowNotifier.new,
+    );
+
+/// Selected span in days ending at [selectedHistoryDateProvider]: 1, 7, 30, or 60 (All).
 class SelectedHistorySpanDaysNotifier extends Notifier<int> {
   @override
   int build() => 1;
   void setSpan(int days) {
-    if (days == 1 || days == 7 || days == 30) state = days;
+    if (days == 1 || days == 7 || days == 30 || days == 60) state = days;
   }
 }
 
@@ -675,7 +717,7 @@ final historicalBucketsV2Provider = FutureProvider<List<TelemetryBucketV2>>((
 ) async {
   final deviceId = await ref.watch(activeDeviceIdProvider.future);
   final selectedDay = ref.watch(selectedHistoryDateProvider);
-  final spanDays = ref.watch(selectedHistorySpanDaysProvider);
+  final window = ref.watch(selectedGraphWindowProvider);
   final ksebThreshold = ref.watch(gridVoltageThresholdProvider);
   final config =
       ref.watch(batteryConfigProvider).value ?? const BatteryConfig();
@@ -683,7 +725,7 @@ final historicalBucketsV2Provider = FutureProvider<List<TelemetryBucketV2>>((
   final todayIst = currentIstCalendarDate();
   final includesToday = !selectedDay.isBefore(todayIst);
   final cacheKey =
-      '${deviceId ?? "none"}_${selectedDay.toIso8601String()}_${spanDays}d_${ksebThreshold.round()}';
+      '${deviceId ?? "none"}_${selectedDay.toIso8601String()}_${window.name}_${ksebThreshold.round()}';
 
   if (!includesToday && _completedBucketCache.containsKey(cacheKey)) {
     return _completedBucketCache[cacheKey]!;
@@ -706,16 +748,16 @@ final historicalBucketsV2Provider = FutureProvider<List<TelemetryBucketV2>>((
     selectedDay.month,
     selectedDay.day,
   ).subtract(KsebTodPeriod.istOffset);
-  final fromUtc = endDayStartUtc.subtract(Duration(days: spanDays - 1));
   final dayEndUtc = endDayStartUtc.add(const Duration(days: 1));
   final nowUtc = DateTime.now().toUtc();
   final toUtc = includesToday && nowUtc.isBefore(dayEndUtc)
       ? nowUtc
       : dayEndUtc;
+  final fromUtc = !includesToday && window == GraphTimeWindow.hr24
+      ? endDayStartUtc
+      : toUtc.subtract(window.duration);
 
-  final bucketSec = spanDays == 1
-      ? 300 // 5-minute buckets for 24h view (up to 288 buckets)
-      : (spanDays <= 7 ? 1800 : 7200);
+  final bucketSec = window.bucketSeconds;
 
   final rows = await Supabase.instance.client
       .rpc(

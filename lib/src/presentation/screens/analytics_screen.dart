@@ -4,11 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
+import '../../data/providers/battery_config_provider.dart';
 import '../../data/providers/historical_analytics_provider.dart';
 import '../../data/services/supabase_service.dart';
+import '../../domain/models/solar_telemetry.dart';
 import '../themes/app_theme.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/power_history_chart.dart';
+
+enum _ChartFilter { all, solarGrid, battery, mainsAc, health }
 
 class AnalyticsScreen extends ConsumerStatefulWidget {
   const AnalyticsScreen({super.key});
@@ -18,7 +22,23 @@ class AnalyticsScreen extends ConsumerStatefulWidget {
 }
 
 class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
-  GraphMetric _selectedMetric = GraphMetric.solarPower;
+  _ChartFilter _chartFilter = _ChartFilter.all;
+  bool _showDetailedBreakdown = false;
+
+  String _filterLabel(_ChartFilter f) {
+    switch (f) {
+      case _ChartFilter.all:
+        return 'All';
+      case _ChartFilter.solarGrid:
+        return 'Solar & Grid';
+      case _ChartFilter.battery:
+        return 'Battery';
+      case _ChartFilter.mainsAc:
+        return 'Mains AC';
+      case _ChartFilter.health:
+        return 'Device Health';
+    }
+  }
 
   String _formatDuration(Duration d) {
     if (d.inMinutes < 1) return '${d.inSeconds}s';
@@ -49,6 +69,13 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         markers: markers,
         onPickDay: (d) {
           ref.read(selectedHistoryDateProvider.notifier).selectDate(d);
+          if (d != todayIst &&
+              ref.read(selectedGraphWindowProvider).duration <
+                  const Duration(hours: 24)) {
+            ref
+                .read(selectedGraphWindowProvider.notifier)
+                .setWindow(GraphTimeWindow.hr24);
+          }
           Navigator.of(ctx).pop();
         },
       ),
@@ -58,11 +85,13 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   @override
   Widget build(BuildContext context) {
     final selectedDay = ref.watch(selectedHistoryDateProvider);
-    final spanDays = ref.watch(selectedHistorySpanDaysProvider);
+    final window = ref.watch(selectedGraphWindowProvider);
     final calendarMap =
         ref.watch(historicalCalendarDaysProvider).value ?? const {};
     final dayDetailAsync = ref.watch(selectedDayAnalyticsProvider);
     final bucketsAsync = ref.watch(historicalBucketsV2Provider);
+    final battConfig =
+        ref.watch(batteryConfigProvider).value ?? const BatteryConfig();
     final ksebThreshold = ref.watch(gridVoltageThresholdProvider);
 
     final todayIst = currentIstCalendarDate();
@@ -81,29 +110,22 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
       color: AppColors.primary,
       backgroundColor: AppColors.surface,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          MediaQuery.of(context).padding.bottom + 104,
+        ),
         children: [
           Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Energy & Graphs',
-                      style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      '60-day IST history · Server-side ToD integration & gap-aware trends',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: AppColors.textMuted,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  'Energy & Graphs',
+                  style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
               ),
               if (!isToday)
@@ -132,6 +154,11 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                           ref
                               .read(selectedHistoryDateProvider.notifier)
                               .previousDay();
+                          if (window.duration < const Duration(hours: 24)) {
+                            ref
+                                .read(selectedGraphWindowProvider.notifier)
+                                .setWindow(GraphTimeWindow.hr24);
+                          }
                         }
                       : null,
                   icon: const Icon(Icons.chevron_left_rounded),
@@ -173,10 +200,10 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                           ),
                           Text(
                             isToday
-                                ? 'Live updates active · Tap for 60-day calendar'
-                                : 'Historical view (isolated from live updates)',
+                                ? 'Live today · Tap for calendar'
+                                : 'Past day · Tap for calendar',
                             style: GoogleFonts.inter(
-                              fontSize: 10.5,
+                              fontSize: 11,
                               color: isToday
                                   ? AppColors.success
                                   : AppColors.textSecondary,
@@ -357,70 +384,11 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  FlatCard(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      children: [
-                        if (!day.hasLegacyFallbackOnly) ...[
-                          _detailRow(
-                            'ToD AC Breakdown (NL / OP / PK)',
-                            '${day.acNlKwh.toStringAsFixed(2)} / ${day.acOpKwh.toStringAsFixed(2)} / ${day.acPkKwh.toStringAsFixed(2)} kWh',
-                            AppColors.primary,
-                          ),
-                          _div(),
-                        ],
-                        _detailRow(
-                          'Avg Power (Solar / AC)',
-                          '${day.avgSolarW.toStringAsFixed(1)} W / ${day.avgAcW.toStringAsFixed(1)} W',
-                          AppColors.textPrimary,
-                        ),
-                        _div(),
-                        _detailRow(
-                          'Battery Voltage (Min / Avg / Max)',
-                          '${day.batteryMinV?.toStringAsFixed(2) ?? '--'} / ${day.avgBatteryV?.toStringAsFixed(2) ?? '--'} / ${day.batteryMaxV?.toStringAsFixed(2) ?? '--'} V',
-                          AppColors.textPrimary,
-                        ),
-                        _div(),
-                        _detailRow(
-                          'AC Voltage & Frequency',
-                          '${day.avgAcV?.toStringAsFixed(1) ?? '--'} V (${day.acMinV?.toStringAsFixed(0) ?? '--'}–${day.acMaxV?.toStringAsFixed(0) ?? '--'}) · ${day.acAvgHz?.toStringAsFixed(2) ?? '--'} Hz',
-                          AppColors.textSecondary,
-                        ),
-                        _div(),
-                        _detailRow(
-                          'Power Factor & Wi-Fi RSSI',
-                          'PF ${day.acAvgPf?.toStringAsFixed(2) ?? '--'} · RSSI ${day.wifiRssiAvg?.round() ?? '--'} dBm (min ${day.wifiRssiMin ?? '--'})',
-                          AppColors.textSecondary,
-                        ),
-                        _div(),
-                        _detailRow(
-                          'Chip Temp (Min / Avg / Peak Est.)',
-                          '${day.chipTempMinC?.toStringAsFixed(1) ?? '--'} / ${day.chipTempAvgC?.toStringAsFixed(1) ?? '--'} / ${day.chipTempPeakC?.toStringAsFixed(1) ?? '--'} °C',
-                          AppColors.solar,
-                        ),
-                        _div(),
-                        _detailRow(
-                          'Coverage & Gaps / Reboots',
-                          '${_formatDuration(Duration(seconds: day.coveredSeconds.round()))} · ${day.gapCount} gaps · ${day.rebootCount} reboots',
-                          AppColors.textSecondary,
-                        ),
-                        if (!day.hasLegacyFallbackOnly) ...[
-                          _div(),
-                          _detailRow(
-                            'Sensor Availability (SolarV / Curr / Batt / PZEM)',
-                            '${day.solarVoltageValidPct.round()}% / ${day.solarValidPct.round()}% / ${day.batteryValidPct.round()}% / ${day.pzemValidPct.round()}%',
-                            AppColors.textMuted,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
                 ],
               );
             },
             loading: () => const Padding(
-              padding: EdgeInsets.symmetric(vertical: 28),
+              padding: EdgeInsets.symmetric(vertical: 20),
               child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
             ),
             error: (_, __) => FlatCard(
@@ -433,97 +401,130 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
           ),
           const SizedBox(height: 18),
 
-          // ─── 12-Metric Chart Explorer & Range Selector ─────────
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Detailed Signal Graphs',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              SegmentedButton<int>(
-                style: SegmentedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  textStyle: GoogleFonts.inter(fontSize: 10.5),
-                ),
-                segments: const [
-                  ButtonSegment(value: 1, label: Text('Day')),
-                  ButtonSegment(value: 7, label: Text('7d')),
-                  ButtonSegment(value: 30, label: Text('30d')),
-                ],
-                selected: {spanDays},
-                onSelectionChanged: (s) {
-                  HapticFeedback.selectionClick();
-                  ref
-                      .read(selectedHistorySpanDaysProvider.notifier)
-                      .setSpan(s.first);
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final metric in GraphMetric.values)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(metric.label),
-                      selected: _selectedMetric == metric,
-                      onSelected: (_) {
-                        HapticFeedback.selectionClick();
-                        setState(() => _selectedMetric = metric);
-                      },
-                    ),
-                  ),
-              ],
+          // ─── Interactive Bucketed Trends (Classic Simple UI) ──
+          Text(
+            'Interactive Bucketed Trends',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
             ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${window.bucketSeconds}s buckets · Slide finger to inspect values',
+            style: GoogleFonts.inter(fontSize: 12, color: AppColors.textMuted),
           ),
           const SizedBox(height: 12),
 
+          // ─── Intuitive Time Window Pills ────────────────────────
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: GraphTimeWindow.values.map((w) {
+                final isSelected = window == w;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      ref
+                          .read(selectedGraphWindowProvider.notifier)
+                          .setWindow(w);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppColors.primary.withValues(alpha: 0.16)
+                            : AppColors.secondarySurface,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: isSelected
+                              ? AppColors.primary.withValues(alpha: 0.45)
+                              : AppColors.border,
+                        ),
+                      ),
+                      child: Text(
+                        w.label,
+                        style: GoogleFonts.inter(
+                          color: isSelected
+                              ? AppColors.primary
+                              : AppColors.textSecondary,
+                          fontSize: 12,
+                          fontWeight: isSelected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // ─── Category Filter Pills (All, Solar & Grid, Battery, Mains AC, Device Health) ─
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: _ChartFilter.values.map((filter) {
+                final isSelected = _chartFilter == filter;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _chartFilter = filter);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppColors.elevatedSurface
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: isSelected
+                              ? AppColors.textMuted.withValues(alpha: 0.5)
+                              : AppColors.border,
+                        ),
+                      ),
+                      child: Text(
+                        _filterLabel(filter),
+                        style: GoogleFonts.inter(
+                          fontSize: 11.5,
+                          fontWeight: isSelected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: isSelected
+                              ? AppColors.textPrimary
+                              : AppColors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 14),
+
           bucketsAsync.when(
             data: (buckets) {
-              final metric = _selectedMetric;
-              final pts = <TelemetryChartPoint>[];
-              for (final b in buckets) {
-                final st = b.statsFor(metric);
-                if (st.avg == null) {
-                  // Explicit gap point so missing sensors never connect as fake zero lines!
-                  pts.add(
-                    TelemetryChartPoint(
-                      value: double.nan,
-                      isMissingGap: true,
-                      timestamp: b.timestampUtc,
-                    ),
-                  );
-                } else {
-                  pts.add(
-                    TelemetryChartPoint(
-                      value: st.avg!,
-                      minValue: st.min,
-                      maxValue: st.max,
-                      timestamp: b.timestampUtc,
-                      detail: st.min != null && st.max != null
-                          ? 'Min ${st.min!.toStringAsFixed(1)} · Max ${st.max!.toStringAsFixed(1)} ${metric.unit}'
-                          : (st.max != null
-                                ? 'Peak ${st.max!.toStringAsFixed(1)} ${metric.unit}'
-                                : '${b.sampleCount} samples'),
-                    ),
-                  );
-                }
-              }
-
-              final validCount = pts.where((p) => !p.isMissingGap).length;
-              if (validCount < 2) {
+              if (buckets.length < 2) {
                 return FlatCard(
                   padding: const EdgeInsets.all(20),
                   child: Text(
-                    'Not enough continuous ${metric.label} readings in this ${spanDays == 1 ? 'day' : '${spanDays}d'} window to plot buckets.',
+                    'No samples in ${window.label} window yet. Try selecting a longer time window.',
                     style: GoogleFonts.inter(
                       fontSize: 12.5,
                       color: AppColors.textMuted,
@@ -532,58 +533,274 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                 );
               }
 
-              final maxBucketGap = spanDays == 1
-                  ? const Duration(minutes: 15)
-                  : (spanDays <= 7
-                        ? const Duration(hours: 2)
-                        : const Duration(hours: 8));
+              final gapLimit = window.maxContinuousGap;
 
-              return FlatCard(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      metric.label,
-                      style: GoogleFonts.inter(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
+              List<TelemetryChartPoint> mapPoints(
+                GraphMetric metric, {
+                String Function(TelemetryBucketV2, double?)? detailBuilder,
+              }) {
+                return [
+                  for (final b in buckets)
+                    () {
+                      final st = b.statsFor(metric);
+                      if (st.avg == null) {
+                        return TelemetryChartPoint(
+                          value: double.nan,
+                          isMissingGap: true,
+                          timestamp: b.timestampUtc,
+                        );
+                      }
+                      return TelemetryChartPoint(
+                        value: st.avg!,
+                        timestamp: b.timestampUtc,
+                        detail: detailBuilder != null
+                            ? detailBuilder(b, st.max)
+                            : (st.max != null
+                                  ? 'Max ${st.max!.toStringAsFixed(1)} ${metric.unit}'
+                                  : null),
+                      );
+                    }(),
+                ];
+              }
+
+              final solarPts = mapPoints(
+                GraphMetric.solarPower,
+                detailBuilder: (b, mx) =>
+                    'Max ${(mx ?? b.solarAvgW ?? 0).toStringAsFixed(0)}W · ${b.solarKwh.toStringAsFixed(3)} kWh',
+              );
+              final ksebPts = [
+                for (final b in buckets)
+                  if (b.ksebAvgW == null)
+                    TelemetryChartPoint(
+                      value: double.nan,
+                      isMissingGap: true,
+                      timestamp: b.timestampUtc,
+                    )
+                  else
+                    TelemetryChartPoint(
+                      value: b.ksebAvgW!,
+                      timestamp: b.timestampUtc,
+                      detail: (b.gridAvgV ?? 0) >= ksebThreshold
+                          ? 'KSEB ${b.gridAvgV!.toStringAsFixed(0)}V · ${b.ksebKwh.toStringAsFixed(3)} kWh'
+                          : 'Off / Inverter',
+                    ),
+              ];
+              final solarVPts = mapPoints(GraphMetric.solarVoltage);
+              final solarIPts = mapPoints(GraphMetric.solarCurrent);
+              final batteryPts = mapPoints(GraphMetric.batteryVoltage);
+              final acPts = mapPoints(
+                GraphMetric.acPower,
+                detailBuilder: (b, mx) =>
+                    'Max ${(mx ?? b.acAvgW ?? 0).toStringAsFixed(0)}W · ${b.acKwh.toStringAsFixed(3)} kWh',
+              );
+              final acVPts = mapPoints(GraphMetric.acVoltage);
+              final acIPts = mapPoints(GraphMetric.acCurrent);
+              final acHzPts = mapPoints(GraphMetric.frequency);
+              final acPfPts = mapPoints(GraphMetric.powerFactor);
+              final tempPts = mapPoints(GraphMetric.chipTemp);
+              final rssiPts = mapPoints(GraphMetric.wifiRssi);
+              final heapPts = mapPoints(GraphMetric.heapMemory);
+
+              final showAll = _chartFilter == _ChartFilter.all;
+              final showSolarGrid =
+                  showAll || _chartFilter == _ChartFilter.solarGrid;
+              final showBattery =
+                  showAll || _chartFilter == _ChartFilter.battery;
+              final showMains = showAll || _chartFilter == _ChartFilter.mainsAc;
+              final showHealth = _chartFilter == _ChartFilter.health;
+
+              return Column(
+                children: [
+                  if (showSolarGrid) ...[
+                    _buildClassicChartCard(
+                      title: 'Solar vs KSEB Grid Power',
+                      subtitle:
+                          'KSEB only counted at ≥${ksebThreshold.round()} V (excludes Inverter)',
+                      unit: 'W',
+                      icon: Icons.compare_arrows_rounded,
+                      color: AppColors.solar,
+                      points: solarPts,
+                      secondaryPoints: ksebPts,
+                      secondaryColor: AppColors.grid,
+                      primaryLabel: 'Solar W',
+                      secondaryLabel: 'KSEB W',
+                      minFloor: 0,
+                      minSpan: 50,
+                      maxGap: gapLimit,
+                    ),
+                    const SizedBox(height: 14),
+                    _buildClassicChartCard(
+                      title: 'Solar Power',
+                      subtitle: 'PV panel power production',
+                      unit: 'W',
+                      icon: Icons.wb_sunny_rounded,
+                      color: AppColors.solar,
+                      points: solarPts,
+                      minFloor: 0,
+                      minSpan: 30,
+                      maxGap: gapLimit,
+                    ),
+                    const SizedBox(height: 14),
+                    if (_chartFilter == _ChartFilter.solarGrid) ...[
+                      _buildClassicChartCard(
+                        title: 'Solar Panel Voltage',
+                        subtitle: 'Open circuit / MPPT operating voltage',
+                        unit: 'V',
+                        icon: Icons.electric_bolt_rounded,
+                        color: AppColors.solar,
+                        points: solarVPts,
+                        minFloor: 0,
+                        maxGap: gapLimit,
                       ),
-                    ),
-                    Text(
-                      '${metric.subtitle} · Shaded band shows bucket min–max spikes; outages appear as gaps.',
-                      style: GoogleFonts.inter(
-                        fontSize: 11.5,
-                        color: AppColors.textMuted,
+                      const SizedBox(height: 14),
+                      _buildClassicChartCard(
+                        title: 'Solar Current',
+                        subtitle: 'ACS712 PV array current',
+                        unit: 'A',
+                        fractionDigits: 2,
+                        icon: Icons.trending_up_rounded,
+                        color: AppColors.solar,
+                        points: solarIPts,
+                        minFloor: 0,
+                        maxGap: gapLimit,
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    PowerHistoryChart(
-                      height: 215,
-                      points: pts,
-                      unit: metric.unit,
-                      fractionDigits:
-                          metric == GraphMetric.powerFactor ||
-                              metric == GraphMetric.batteryVoltage ||
-                              metric == GraphMetric.solarCurrent ||
-                              metric == GraphMetric.acCurrent ||
-                              metric == GraphMetric.frequency
-                          ? 2
-                          : 1,
-                      lineColor: _colorForMetric(metric),
-                      referenceValue: metric == GraphMetric.acVoltage
-                          ? ksebThreshold
-                          : null,
-                      referenceLabel: metric == GraphMetric.acVoltage
-                          ? 'KSEB cutoff (${ksebThreshold.round()}V)'
-                          : null,
-                      maxContinuousGap: maxBucketGap,
-                      showMinMaxBand: true,
-                      enableZoom: true,
-                    ),
+                      const SizedBox(height: 14),
+                    ],
                   ],
-                ),
+                  if (showBattery) ...[
+                    _buildClassicChartCard(
+                      title: 'Battery Voltage',
+                      subtitle: '12V bank terminal voltage trend',
+                      unit: 'V',
+                      fractionDigits: 2,
+                      icon: Icons.battery_charging_full_rounded,
+                      color: AppColors.batteryCharge,
+                      points: batteryPts,
+                      minSpan: 1.4,
+                      referenceValue: battConfig.lowVoltage,
+                      referenceLabel:
+                          'Low ${battConfig.lowVoltage.toStringAsFixed(1)}V',
+                      maxGap: gapLimit,
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  if (showMains) ...[
+                    _buildClassicChartCard(
+                      title: 'Total AC Output Power',
+                      subtitle: 'Combined Inverter + KSEB active load',
+                      unit: 'W',
+                      icon: Icons.bolt_rounded,
+                      color: AppColors.teal,
+                      points: acPts,
+                      minFloor: 0,
+                      minSpan: 40,
+                      maxGap: gapLimit,
+                    ),
+                    const SizedBox(height: 14),
+                    _buildClassicChartCard(
+                      title: 'AC Output Voltage',
+                      subtitle:
+                          '<${ksebThreshold.round()}V Inverter · ≥${ksebThreshold.round()}V KSEB',
+                      unit: 'V',
+                      icon: Icons.power_rounded,
+                      color: AppColors.platinum,
+                      points: acVPts,
+                      minFloor: 0,
+                      minSpan: 30,
+                      referenceValue: ksebThreshold,
+                      referenceLabel: 'KSEB ${ksebThreshold.round()}V',
+                      maxGap: gapLimit,
+                    ),
+                    const SizedBox(height: 14),
+                    if (_chartFilter == _ChartFilter.mainsAc) ...[
+                      _buildClassicChartCard(
+                        title: 'KSEB Grid Import Power',
+                        subtitle: 'Mains power at ≥${ksebThreshold.round()} V',
+                        unit: 'W',
+                        icon: Icons.electrical_services_rounded,
+                        color: AppColors.grid,
+                        points: ksebPts,
+                        minFloor: 0,
+                        minSpan: 40,
+                        maxGap: gapLimit,
+                      ),
+                      const SizedBox(height: 14),
+                      _buildClassicChartCard(
+                        title: 'AC Load Current',
+                        subtitle: 'PZEM-004T AC RMS current',
+                        unit: 'A',
+                        fractionDigits: 2,
+                        icon: Icons.speed_rounded,
+                        color: AppColors.grid,
+                        points: acIPts,
+                        minFloor: 0,
+                        maxGap: gapLimit,
+                      ),
+                      const SizedBox(height: 14),
+                      _buildClassicChartCard(
+                        title: 'AC Frequency',
+                        subtitle: 'Inverter / Mains AC frequency',
+                        unit: 'Hz',
+                        fractionDigits: 2,
+                        icon: Icons.waves_rounded,
+                        color: AppColors.teal,
+                        points: acHzPts,
+                        minFloor: 0,
+                        minSpan: 5,
+                        referenceValue: 50.0,
+                        referenceLabel: '50 Hz',
+                        maxGap: gapLimit,
+                      ),
+                      const SizedBox(height: 14),
+                      _buildClassicChartCard(
+                        title: 'Power Factor',
+                        subtitle: 'AC load power factor',
+                        unit: 'PF',
+                        fractionDigits: 2,
+                        icon: Icons.tune_rounded,
+                        color: AppColors.primary,
+                        points: acPfPts,
+                        minFloor: 0,
+                        maxGap: gapLimit,
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                  ],
+                  if (showHealth) ...[
+                    _buildClassicChartCard(
+                      title: 'ESP32 Chip Temp (Est.)',
+                      subtitle: 'Internal MCU temperature estimate',
+                      unit: '°C',
+                      icon: Icons.thermostat_rounded,
+                      color: AppColors.warning,
+                      points: tempPts,
+                      maxGap: gapLimit,
+                    ),
+                    const SizedBox(height: 14),
+                    _buildClassicChartCard(
+                      title: 'Wi-Fi Signal Strength',
+                      subtitle: 'ESP32 station RSSI (closer to 0 is stronger)',
+                      unit: 'dBm',
+                      fractionDigits: 0,
+                      icon: Icons.wifi_rounded,
+                      color: AppColors.teal,
+                      points: rssiPts,
+                      maxGap: gapLimit,
+                    ),
+                    const SizedBox(height: 14),
+                    _buildClassicChartCard(
+                      title: 'ESP32 Free Heap Memory',
+                      subtitle: 'Available MCU RAM during sampling',
+                      unit: 'KB',
+                      icon: Icons.memory_rounded,
+                      color: AppColors.primary,
+                      points: heapPts,
+                      minFloor: 0,
+                      maxGap: gapLimit,
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                ],
               );
             },
             loading: () => const Padding(
@@ -593,9 +810,257 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
             error: (_, __) => FlatCard(
               padding: const EdgeInsets.all(16),
               child: Text(
-                'Unable to load chart buckets for selected window.',
+                'Unable to load chart data.',
                 style: GoogleFonts.inter(color: AppColors.error),
               ),
+            ),
+          ),
+
+          // ─── Collapsible Daily Breakdown & Sensor Details ──────
+          if (dayDetailAsync.value != null &&
+              dayDetailAsync.value!.dataStatus !=
+                  CalendarDataStatus.unavailable) ...[
+            const SizedBox(height: 16),
+            FlatCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Column(
+                children: [
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => setState(
+                      () => _showDetailedBreakdown = !_showDetailedBreakdown,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Daily Breakdown & Sensor Stats',
+                            style: GoogleFonts.inter(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          Icon(
+                            _showDetailedBreakdown
+                                ? Icons.expand_less_rounded
+                                : Icons.expand_more_rounded,
+                            color: AppColors.textMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_showDetailedBreakdown) ...[
+                    const SizedBox(height: 8),
+                    Builder(
+                      builder: (context) {
+                        final day = dayDetailAsync.value!;
+                        return Column(
+                          children: [
+                            if (!day.hasLegacyFallbackOnly) ...[
+                              _detailRow(
+                                'ToD AC (NL / OP / PK)',
+                                '${day.acNlKwh.toStringAsFixed(2)} / ${day.acOpKwh.toStringAsFixed(2)} / ${day.acPkKwh.toStringAsFixed(2)} kWh',
+                                AppColors.primary,
+                              ),
+                              _div(),
+                            ],
+                            _detailRow(
+                              'Avg Power (Solar / AC)',
+                              '${day.avgSolarW.toStringAsFixed(1)} W / ${day.avgAcW.toStringAsFixed(1)} W',
+                              AppColors.textPrimary,
+                            ),
+                            _div(),
+                            _detailRow(
+                              'Battery Voltage (Min / Avg / Max)',
+                              '${day.batteryMinV?.toStringAsFixed(2) ?? '--'} / ${day.avgBatteryV?.toStringAsFixed(2) ?? '--'} / ${day.batteryMaxV?.toStringAsFixed(2) ?? '--'} V',
+                              AppColors.textPrimary,
+                            ),
+                            _div(),
+                            _detailRow(
+                              'AC Voltage & Frequency',
+                              '${day.avgAcV?.toStringAsFixed(1) ?? '--'} V (${day.acMinV?.toStringAsFixed(0) ?? '--'}–${day.acMaxV?.toStringAsFixed(0) ?? '--'}) · ${day.acAvgHz?.toStringAsFixed(2) ?? '--'} Hz',
+                              AppColors.textSecondary,
+                            ),
+                            _div(),
+                            _detailRow(
+                              'Power Factor & Wi-Fi',
+                              'PF ${day.acAvgPf?.toStringAsFixed(2) ?? '--'} · ${day.wifiRssiAvg?.round() ?? '--'} dBm',
+                              AppColors.textSecondary,
+                            ),
+                            _div(),
+                            _detailRow(
+                              'ESP32 Chip Temp (Min / Avg / Peak)',
+                              '${day.chipTempMinC?.toStringAsFixed(1) ?? '--'} / ${day.chipTempAvgC?.toStringAsFixed(1) ?? '--'} / ${day.chipTempPeakC?.toStringAsFixed(1) ?? '--'} °C',
+                              AppColors.solar,
+                            ),
+                            _div(),
+                            _detailRow(
+                              'Coverage & Interruptions',
+                              '${_formatDuration(Duration(seconds: day.coveredSeconds.round()))} · ${day.gapCount} gaps · ${day.rebootCount} reboots',
+                              AppColors.textSecondary,
+                            ),
+                            if (!day.hasLegacyFallbackOnly) ...[
+                              _div(),
+                              _detailRow(
+                                'Sensors OK (PV / Curr / Batt / AC)',
+                                '${day.solarVoltageValidPct.round()}% / ${day.solarValidPct.round()}% / ${day.batteryValidPct.round()}% / ${day.pzemValidPct.round()}%',
+                                AppColors.textMuted,
+                              ),
+                            ],
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildClassicChartCard({
+    required String title,
+    required String subtitle,
+    required String unit,
+    required IconData icon,
+    required Color color,
+    required List<TelemetryChartPoint> points,
+    int fractionDigits = 1,
+    List<TelemetryChartPoint>? secondaryPoints,
+    Color? secondaryColor,
+    String? primaryLabel,
+    String? secondaryLabel,
+    double? minSpan,
+    double? minFloor,
+    double? referenceValue,
+    String? referenceLabel,
+    Duration? maxGap,
+  }) {
+    final validVals = [
+      for (final p in points)
+        if (!p.isMissingGap && p.value.isFinite) p.value,
+    ];
+    if (validVals.length < 2) {
+      return const SizedBox.shrink();
+    }
+
+    final min = validVals.reduce((a, b) => a < b ? a : b);
+    final max = validVals.reduce((a, b) => a > b ? a : b);
+    final avg = validVals.reduce((a, b) => a + b) / validVals.length;
+    final latest = validVals.last;
+
+    return FlatCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(icon, color: color, size: 16),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: GoogleFonts.inter(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.secondarySurface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Text(
+                  '${latest.toStringAsFixed(fractionDigits)} $unit',
+                  style: GoogleFonts.jetBrainsMono(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          PowerHistoryChart(
+            height: 165,
+            points: points,
+            secondaryPoints: secondaryPoints,
+            unit: unit,
+            fractionDigits: fractionDigits,
+            lineColor: color,
+            secondaryColor: secondaryColor,
+            primaryLabel: primaryLabel,
+            secondaryLabel: secondaryLabel,
+            minSpan: minSpan,
+            minFloor: minFloor,
+            referenceValue: referenceValue,
+            referenceLabel: referenceLabel,
+            maxContinuousGap: maxGap,
+            showMinMaxBand: false,
+            enableZoom: false,
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.secondarySurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _buildStatItem(
+                  'MIN',
+                  '${min.toStringAsFixed(fractionDigits)} $unit',
+                  color,
+                ),
+                Container(width: 1, height: 26, color: AppColors.border),
+                _buildStatItem(
+                  'AVG',
+                  '${avg.toStringAsFixed(fractionDigits)} $unit',
+                  AppColors.textPrimary,
+                ),
+                Container(width: 1, height: 26, color: AppColors.border),
+                _buildStatItem(
+                  'MAX',
+                  '${max.toStringAsFixed(fractionDigits)} $unit',
+                  color,
+                ),
+              ],
             ),
           ),
         ],
@@ -603,26 +1068,30 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     );
   }
 
-  Color _colorForMetric(GraphMetric m) {
-    switch (m) {
-      case GraphMetric.solarPower:
-      case GraphMetric.solarVoltage:
-      case GraphMetric.solarCurrent:
-        return AppColors.solar;
-      case GraphMetric.batteryVoltage:
-        return AppColors.batteryCharge;
-      case GraphMetric.acVoltage:
-      case GraphMetric.acCurrent:
-      case GraphMetric.acPower:
-      case GraphMetric.powerFactor:
-      case GraphMetric.frequency:
-        return AppColors.grid;
-      case GraphMetric.chipTemp:
-        return AppColors.warning;
-      case GraphMetric.wifiRssi:
-      case GraphMetric.heapMemory:
-        return AppColors.teal;
-    }
+  Widget _buildStatItem(String label, String value, Color color) {
+    return Column(
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+            color: AppColors.textMuted,
+            letterSpacing: 1.1,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          style: GoogleFonts.jetBrainsMono(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: color,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _detailRow(String label, String value, Color valueColor) {

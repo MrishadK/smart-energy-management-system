@@ -1,14 +1,14 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:intl/intl.dart';
 
 import '../../data/providers/battery_config_provider.dart';
 import '../../data/providers/insights_provider.dart';
 import '../../data/providers/telemetry_provider.dart';
 import '../../data/services/home_ble_service.dart';
+import '../../data/services/native_live_notification_bridge.dart';
+import '../../data/services/notification_service.dart';
 import '../../data/services/sun_tracking_service.dart';
 import '../../data/services/supabase_service.dart';
 import '../../domain/models/solar_telemetry.dart';
@@ -16,7 +16,10 @@ import '../../domain/services/kseb_tariff_engine.dart';
 import '../../domain/services/solar_analyzer.dart';
 import '../themes/app_theme.dart';
 import '../themes/app_tokens.dart';
+import '../widgets/ambient_sky_header.dart';
+import '../widgets/changelog_sheet.dart';
 import '../widgets/energy_flow_card.dart';
+import '../widgets/floating_glass_nav.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/liquid_battery_box.dart';
 import 'analytics_screen.dart';
@@ -43,12 +46,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ChangelogSheet.showIfUpdated(context);
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final inFg = state == AppLifecycleState.resumed;
     ref.read(supabaseServiceProvider.notifier).setAppForeground(inFg);
+    if (inFg) {
+      NativeLiveNotificationBridge.recoverRotatedSessionIfNeeded();
+    }
   }
 
   @override
@@ -67,6 +76,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   @override
   Widget build(BuildContext context) {
+    // Keep the alert & live ongoing notification monitor active from app launch.
+    ref.watch(alertMonitorProvider);
     final telemetryState = ref.watch(effectiveTelemetryProvider);
     final reading = telemetryState.reading;
 
@@ -146,131 +157,141 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         break;
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: Row(
-          children: [
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: AppColors.primary.withValues(alpha: 0.35),
+    return PopScope(
+      canPop: _index == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _index != 0) {
+          _switchTab(0);
+        }
+      },
+      child: Scaffold(
+        extendBody: true,
+        appBar: AppBar(
+          titleSpacing: 16,
+          title: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppColors.primary.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Icon(
+                  Icons.bolt_rounded,
+                  color: AppColors.primary,
+                  size: 18,
                 ),
               ),
-              child: Icon(
-                Icons.bolt_rounded,
-                color: AppColors.primary,
-                size: 18,
-              ),
-            ),
-            const SizedBox(width: 10),
-            RichText(
-              text: TextSpan(
-                style: GoogleFonts.inter(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
+              const SizedBox(width: 10),
+              RichText(
+                text: TextSpan(
+                  style: GoogleFonts.inter(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
+                  ),
+                  children: [
+                    TextSpan(
+                      text: 'Kera',
+                      style: TextStyle(color: AppColors.primary),
+                    ),
+                    TextSpan(
+                      text: 'Volt',
+                      style: TextStyle(color: AppColors.textPrimary),
+                    ),
+                  ],
                 ),
-                children: [
-                  TextSpan(
-                    text: 'Kera',
-                    style: TextStyle(color: AppColors.primary),
-                  ),
-                  TextSpan(
-                    text: 'Volt',
-                    style: TextStyle(color: AppColors.textPrimary),
-                  ),
-                ],
               ),
-            ),
-          ],
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.secondarySurface,
-                borderRadius: BorderRadius.circular(AppRadius.pill),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (telemetryState.isUsingBle)
-                    Icon(
-                      Icons.bluetooth_connected_rounded,
-                      size: 13,
-                      color: badgeColor,
-                    )
-                  else
-                    StatusDot(
-                      color: badgeColor,
-                      size: 7,
-                      pulsing: telemetryState.freshness == FreshnessStatus.live,
-                    ),
-                  const SizedBox(width: 6),
-                  Text(
-                    badgeLabel,
-                    style: GoogleFonts.inter(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            ],
           ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        bottom: false,
-        child: IndexedStack(
-          index: _index,
-          children: [
-            for (int i = 0; i < pages.length; i++)
-              _visited.contains(i) ? pages[i] : const SizedBox.shrink(),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.secondarySurface,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (telemetryState.isUsingBle)
+                      Icon(
+                        Icons.bluetooth_connected_rounded,
+                        size: 13,
+                        color: badgeColor,
+                      )
+                    else
+                      StatusDot(
+                        color: badgeColor,
+                        size: 7,
+                        pulsing:
+                            telemetryState.freshness == FreshnessStatus.live,
+                      ),
+                    const SizedBox(width: 6),
+                    Text(
+                      badgeLabel,
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
-      ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: AppColors.border, width: 1)),
+        body: SafeArea(
+          top: false,
+          bottom: false,
+          child: IndexedStack(
+            index: _index,
+            children: [
+              for (int i = 0; i < pages.length; i++)
+                _visited.contains(i)
+                    ? HeroMode(enabled: i == _index, child: pages[i])
+                    : const SizedBox.shrink(),
+            ],
+          ),
         ),
-        child: NavigationBar(
+        bottomNavigationBar: FloatingGlassNav(
           selectedIndex: _index,
-          onDestinationSelected: _switchTab,
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.dashboard_outlined),
-              selectedIcon: Icon(Icons.dashboard_rounded),
+          onSelected: _switchTab,
+          items: const [
+            FloatingNavItem(
+              icon: Icons.dashboard_outlined,
+              selectedIcon: Icons.dashboard_rounded,
               label: 'Overview',
             ),
-            NavigationDestination(
-              icon: Icon(Icons.show_chart_rounded),
-              selectedIcon: Icon(Icons.area_chart_rounded),
+            FloatingNavItem(
+              icon: Icons.show_chart_rounded,
+              selectedIcon: Icons.area_chart_rounded,
               label: 'Graphs',
             ),
-            NavigationDestination(
-              icon: Icon(Icons.tune_outlined),
-              selectedIcon: Icon(Icons.tune_rounded),
+            FloatingNavItem(
+              icon: Icons.tune_outlined,
+              selectedIcon: Icons.tune_rounded,
               label: 'Control',
             ),
-            NavigationDestination(
-              icon: Icon(Icons.insights_outlined),
-              selectedIcon: Icon(Icons.insights_rounded),
+            FloatingNavItem(
+              icon: Icons.insights_outlined,
+              selectedIcon: Icons.insights_rounded,
               label: 'Insights',
             ),
-            NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings_rounded),
+            FloatingNavItem(
+              icon: Icons.settings_outlined,
+              selectedIcon: Icons.settings_rounded,
               label: 'Settings',
             ),
           ],
@@ -329,9 +350,10 @@ class _HomeOverview extends ConsumerWidget {
     final socEst = state.socEstimate;
     final hasBattery = socEst.isAvailable;
     final soc = socEst.soc ?? 0.0;
-    final acMode = r.acSourceMode(ksebThreshold);
-    final acAssessment = r.assessAcSource(ksebThreshold);
-    final v6 = r.v6Diagnostics;
+    final acEval = r.evaluateAcSource(ksebThreshold, service.recentBuffer);
+    final acAssessment = acEval.assessment;
+    final acPresent =
+        r.gridValid == true && r.gridAvailable && r.gridVoltage > 5.0;
     final solarReport = state.solarReport;
     final todStatus = KsebTodPeriod.statusAt(DateTime.now().toUtc());
 
@@ -352,13 +374,6 @@ class _HomeOverview extends ConsumerWidget {
     final solarI = r.displaySolarCurrent;
     final utilization = (solarW / battConfig.ratedSolarWp).clamp(0.0, 1.0);
 
-    final acSourceEvidence = v6?.acSourceReason != null
-        ? '${v6!.acSourceReason!.replaceAll('_', ' ')}'
-              '${v6.acSourceVoltageSdV != null ? ' · SD ${v6.acSourceVoltageSdV!.toStringAsFixed(2)}V' : ''}'
-        : (acAssessment == AcSourceAssessment.off
-              ? 'PZEM-004T idle'
-              : '${r.gridFrequency.toStringAsFixed(1)} Hz · Inferred (unconfirmed)');
-
     return RefreshIndicator(
       color: AppColors.primary,
       backgroundColor: AppColors.surface,
@@ -375,90 +390,84 @@ class _HomeOverview extends ConsumerWidget {
       child: ListView(
         key: const PageStorageKey('home_overview'),
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          10,
+          16,
+          MediaQuery.of(context).padding.bottom + 104,
+        ),
         children: [
-          _WeatherTimeStrip(
+          // ─── Tier 1: Ambient Weather & Sky-Reactive Header ─────
+          AmbientSkyHeader(
             sun: state.sunState,
             state: state,
             isLogging: isLogging,
             savedAt: savedAt,
             wifiRssi: r.wifiRssi,
+            onToggleBluetooth: onToggleBluetooth,
           ),
           const SizedBox(height: 12),
 
-          // ─── Priority 1: Live Solar Generation & AC Load + Estimated Source ─
+          // ─── Tier 2: Photorealistic Isometric Home Scene ───────
+          RepaintBoundary(
+            child: EnergyFlowCard(
+              telemetry: r,
+              batteryTrend: state.batteryTrend,
+              soc: soc,
+              ksebThreshold: ksebThreshold,
+              recentHistory: service.recentBuffer,
+              onTapSolar: onOpenSolarPerformance,
+              onTapBattery: onOpenBattery,
+              onTapGrid: onOpenTariff,
+              onTapHome: onOpenControl,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // ─── Tier 3: 2-Column Visual Artwork Metric Tiles ──────
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: GestureDetector(
+                child: _VisualOverviewTile(
+                  heroTag: 'hero_solar_card',
+                  assetPath: 'assets/images/solar_hero.jpg',
+                  accent: !solarAvailable || noSunlight
+                      ? AppColors.textMuted
+                      : (solarReport.isWarning
+                            ? AppColors.warning
+                            : AppColors.solar),
+                  eyebrow: state.sunState.isNight
+                      ? 'NIGHT · 0 W EXP.'
+                      : 'SOLAR INPUT',
+                  value: state.sunState.isNight
+                      ? (solarAvailable && solarCurrentAvailable
+                            ? '${solarW.toStringAsFixed(0)} W'
+                            : '0 W')
+                      : (!solarAvailable || !solarCurrentAvailable
+                            ? 'Unavail.'
+                            : noSunlight
+                            ? 'No Sun'
+                            : '${solarW.toStringAsFixed(0)} W'),
+                  subtext: !solarAvailable
+                      ? 'PV V unavailable'
+                      : (!solarCurrentAvailable
+                            ? '${solarV.toStringAsFixed(1)} V · I unavail.'
+                            : '${solarV.toStringAsFixed(1)} V · ${solarI.toStringAsFixed(2)} A'),
+                  progress:
+                      !state.sunState.isNight &&
+                          solarAvailable &&
+                          solarCurrentAvailable &&
+                          !noSunlight
+                      ? utilization
+                      : 0.0,
                   onTap: onOpenSolarPerformance,
-                  child: _SensorCard(
-                    icon: state.sunState.isNight
-                        ? Icons.nights_stay_rounded
-                        : (noSunlight
-                              ? Icons.cloud_outlined
-                              : Icons.wb_sunny_rounded),
-                    accent: !solarAvailable || noSunlight
-                        ? AppColors.textMuted
-                        : (solarReport.isWarning
-                              ? AppColors.warning
-                              : AppColors.solar),
-                    title: 'Solar Input ›',
-                    status: state.sunState.isNight
-                        ? 'Nighttime'
-                        : (!solarAvailable
-                              ? 'Unavailable'
-                              : noSunlight
-                              ? 'No Sunlight'
-                              : !solarCurrentAvailable
-                              ? 'V Only'
-                              : solarW > 1
-                              ? 'Producing'
-                              : 'Idle'),
-                    value: state.sunState.isNight
-                        ? (solarAvailable && solarCurrentAvailable
-                              ? '${solarW.toStringAsFixed(0)} W'
-                              : '0 W')
-                        : (!solarAvailable
-                              ? 'Unavailable'
-                              : !solarCurrentAvailable
-                              ? 'Unavailable'
-                              : noSunlight
-                              ? 'No Sunlight'
-                              : '${solarW.toStringAsFixed(1)} W'),
-                    subtext: state.sunState.isNight
-                        ? 'Nighttime · Expected 0 W'
-                        : (!solarAvailable
-                              ? 'PV voltage unavailable'
-                              : !solarCurrentAvailable
-                              ? '${solarV.toStringAsFixed(1)} V · Current unavail.'
-                              : noSunlight
-                              ? '${state.sunState.weatherLabel} · ${r.solarVoltage.toStringAsFixed(1)} V'
-                              : '${solarV.toStringAsFixed(1)} V · ${solarI.toStringAsFixed(2)} A'),
-                    progress:
-                        !state.sunState.isNight &&
-                            solarAvailable &&
-                            solarCurrentAvailable &&
-                            !noSunlight
-                        ? utilization
-                        : 0.0,
-                    progressLabel: state.sunState.isNight
-                        ? 'Sun below horizon (Nooradi)'
-                        : (!solarAvailable
-                              ? 'Waiting for PV sensor'
-                              : noSunlight
-                              ? 'Low irradiance'
-                              : 'Exp ~${solarReport.expectedClearSkyWatts.toStringAsFixed(0)} W (${solarReport.solarElevationDeg.toStringAsFixed(0)}°)'),
-                  ),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _SensorCard(
-                  icon: acAssessment == AcSourceAssessment.inverterLikely
-                      ? Icons.bolt_rounded
-                      : Icons.electrical_services_rounded,
+                child: _VisualOverviewTile(
+                  heroTag: 'hero_grid_card',
+                  assetPath: 'assets/images/grid_hero.jpg',
                   accent: r.gridValid != true
                       ? AppColors.textMuted
                       : acAssessment == AcSourceAssessment.ksebLikely
@@ -466,119 +475,169 @@ class _HomeOverview extends ConsumerWidget {
                       : acAssessment == AcSourceAssessment.inverterLikely
                       ? AppColors.teal
                       : AppColors.warning,
-                  title: 'AC Load',
-                  status: r.gridValid != true
-                      ? 'Unavailable'
-                      : acAssessment.label,
+                  eyebrow: r.gridValid != true
+                      ? 'PZEM OFFLINE'
+                      : acAssessment.label.toUpperCase(),
                   value: r.gridValid != true
-                      ? 'Unavailable'
-                      : acMode == AcSourceMode.off
+                      ? 'Unavail.'
+                      : !acPresent
                       ? '0 W'
                       : r.hasValidAcActivePower
                       ? '${r.gridPower.toStringAsFixed(0)} W'
                       : 'W Unavail.',
-                  subtext: r.gridValid != true
-                      ? 'PZEM-004T offline'
-                      : acMode != AcSourceMode.off
+                  subtext: acPresent
                       ? '${r.gridVoltage.toStringAsFixed(0)} V · ${r.gridCurrent.toStringAsFixed(2)} A · ${r.gridApparentPowerVa.toStringAsFixed(0)} VA'
                       : '0 V · 0.00 A · Standby',
-                  progress:
-                      acMode != AcSourceMode.off && r.hasValidAcActivePower
+                  progress: acPresent && r.hasValidAcActivePower
                       ? (r.gridPower / 1350.0).clamp(0.0, 1.0)
                       : 0.0,
-                  progressLabel: acSourceEvidence,
+                  onTap: onOpenTariff,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
 
-          // ─── Priority 2: Compact Horizontal Battery Bank Card ──
-          RepaintBoundary(
-            child: CompactBatteryBankCard(
-              soc: hasBattery ? soc : null,
-              voltage: hasBattery
-                  ? (socEst.rawVoltage ?? r.batteryVoltage)
-                  : null,
-              currentAmps: r.hasBatteryCurrentSensor ? r.batteryCurrent : null,
-              hasShuntCurrent: r.hasBatteryCurrentSensor,
-              trend: state.batteryTrend,
-              isEstimated: true,
-              isStale: socEst.isStale,
-              statusLabel: _flowLabel(state.batteryFlow),
-              bankLabel: battConfig.displayLabel,
-              onTap: onOpenBattery,
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // ─── Priority 3: Active KSEB ToD Tariff & Bill Shortcut ─
-          GestureDetector(
-            onTap: onOpenTariff,
-            child: FlatCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color:
-                          (todStatus.period == KsebTodPeriod.peak
-                                  ? AppColors.warning
-                                  : AppColors.primary)
-                              .withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      Icons.receipt_long_rounded,
-                      size: 18,
-                      color: todStatus.period == KsebTodPeriod.peak
-                          ? AppColors.warning
-                          : AppColors.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'KSEB ToD: ${todStatus.period.code} (${todStatus.period.label} · ${(todStatus.period.defaultMultiplier * 100).round()}%)',
-                          style: GoogleFonts.inter(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                        Text(
-                          'Next: ${todStatus.nextPeriod.label} in ${todStatus.remaining.inHours}h ${todStatus.remaining.inMinutes.remainder(60)}m · Tap for bill analytics',
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 18,
-                    color: AppColors.textMuted,
-                  ),
-                ],
+          // ─── Dynamic Liquid Battery Bank Bar (with Hero link) ──
+          Hero(
+            tag: 'hero_battery_card',
+            child: Material(
+              type: MaterialType.transparency,
+              child: RepaintBoundary(
+                child: CompactBatteryBankCard(
+                  soc: hasBattery ? soc : null,
+                  voltage: hasBattery
+                      ? (socEst.rawVoltage ?? r.batteryVoltage)
+                      : null,
+                  currentAmps: r.hasBatteryCurrentSensor
+                      ? r.batteryCurrent
+                      : null,
+                  hasShuntCurrent: r.hasBatteryCurrentSensor,
+                  trend: state.batteryTrend,
+                  isEstimated: true,
+                  isStale: socEst.isStale,
+                  statusLabel: _flowLabel(state.batteryFlow),
+                  bankLabel: battConfig.displayLabel,
+                  onTap: onOpenBattery,
+                ),
               ),
             ),
           ),
           const SizedBox(height: 12),
 
-          // ─── Live Energy Flow Diagram ──────────────────────────
-          RepaintBoundary(
-            child: EnergyFlowCard(
-              telemetry: r,
-              batteryTrend: state.batteryTrend,
-              soc: soc,
-              ksebThreshold: ksebThreshold,
-            ),
+          // ─── Compact Active Tariff & Relay Row ─────────────────
+          Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  onTap: onOpenTariff,
+                  child: FlatCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    borderRadius: 16,
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.receipt_long_rounded,
+                          size: 16,
+                          color: todStatus.period == KsebTodPeriod.peak
+                              ? AppColors.warning
+                              : AppColors.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${todStatus.period.code} · ${(todStatus.period.defaultMultiplier * 100).round()}% Tariff',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                'Next ${todStatus.nextPeriod.code} in ${todStatus.remaining.inHours}h ${todStatus.remaining.inMinutes.remainder(60)}m',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 10,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: GestureDetector(
+                  onTap: onOpenControl,
+                  child: FlatCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    borderRadius: 16,
+                    child: Row(
+                      children: [
+                        Icon(
+                          r.relayStatus == true
+                              ? Icons.power_rounded
+                              : Icons.power_off_rounded,
+                          size: 16,
+                          color: r.relayStatus == true
+                              ? AppColors.primary
+                              : AppColors.textMuted,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                r.relayStatus == null
+                                    ? 'Grid Relay'
+                                    : (r.relayStatus!
+                                          ? 'Relay ON'
+                                          : 'Relay OFF'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                r.autoMode == true
+                                    ? 'Auto mode'
+                                    : 'Manual · Tap to control',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 10,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
 
@@ -615,29 +674,9 @@ class _HomeOverview extends ConsumerWidget {
                               color: AppColors.textMuted,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          if (summary.totalReadings > 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.secondarySurface,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                '${summary.coveragePercent.round()}% cov',
-                                style: GoogleFonts.jetBrainsMono(
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                            ),
                           const Spacer(),
                           Text(
-                            'Open Graphs ›',
+                            'View Graphs ›',
                             style: GoogleFonts.inter(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
@@ -709,435 +748,151 @@ class _HomeOverview extends ConsumerWidget {
             ),
             error: (_, __) => const SizedBox.shrink(),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+        ],
+      ),
+    );
+  }
+}
 
-          // ─── Quick Controls & Local Bluetooth Dock ──────────────
-          FlatCard(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Column(
-              children: [
-                InkWell(
-                  onTap: onOpenControl,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
+/// Compact dimmed-photo metric tile with smooth Hero transition to its detail screen.
+class _VisualOverviewTile extends StatelessWidget {
+  final Object heroTag;
+  final String assetPath;
+  final Color accent;
+  final String eyebrow;
+  final String value;
+  final String subtext;
+  final double progress;
+  final VoidCallback onTap;
+
+  const _VisualOverviewTile({
+    required this.heroTag,
+    required this.assetPath,
+    required this.accent,
+    required this.eyebrow,
+    required this.value,
+    required this.subtext,
+    required this.progress,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Hero(
+        tag: heroTag,
+        child: Material(
+          type: MaterialType.transparency,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Container(
+              height: 116,
+              decoration: BoxDecoration(
+                color: const Color(0xFF131317),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: accent.withValues(alpha: 0.24)),
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.asset(
+                    assetPath,
+                    fit: BoxFit.cover,
+                    alignment: Alignment.centerRight,
+                    cacheWidth: 640,
+                    filterQuality: FilterQuality.low,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          const Color(0xFF0E0E12).withValues(alpha: 0.94),
+                          const Color(0xFF0E0E12).withValues(alpha: 0.72),
+                          const Color(0xFF0E0E12).withValues(alpha: 0.30),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(13, 12, 12, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color:
-                                (r.relayStatus == true
-                                        ? AppColors.primary
-                                        : AppColors.textMuted)
-                                    .withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          child: Icon(
-                            r.relayStatus == true
-                                ? Icons.power_rounded
-                                : Icons.power_off_rounded,
-                            color: r.relayStatus == true
-                                ? AppColors.primary
-                                : AppColors.textSecondary,
-                            size: 20,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Grid Relay Control',
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                eyebrow,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.inter(
-                                  fontSize: 14,
+                                  fontSize: 9.5,
                                   fontWeight: FontWeight.w700,
-                                  color: AppColors.textPrimary,
+                                  letterSpacing: 0.9,
+                                  color: accent,
                                 ),
                               ),
-                              Text(
-                                r.relayStatus == null
-                                    ? 'Tap to manage relay & auto mode'
-                                    : r.relayStatus!
-                                    ? (r.autoMode == true
-                                          ? 'Relay ON · Auto mode'
-                                          : 'Relay ON · Manual mode')
-                                    : (r.autoMode == true
-                                          ? 'Relay OFF · Auto mode'
-                                          : 'Relay OFF · Manual mode'),
-                                style: GoogleFonts.inter(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 15,
+                              color: Colors.white.withValues(alpha: 0.45),
+                            ),
+                          ],
                         ),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          color: AppColors.textMuted,
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              value,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.jetBrainsMono(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtext,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 10,
+                                color: Colors.white.withValues(alpha: 0.72),
+                              ),
+                            ),
+                          ],
+                        ),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: progress.clamp(0.0, 1.0),
+                            minHeight: 3,
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.12,
+                            ),
+                            valueColor: AlwaysStoppedAnimation<Color>(accent),
+                          ),
                         ),
                       ],
                     ),
                   ),
-                ),
-                Divider(color: AppColors.borderLight, height: 18),
-                Row(
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color:
-                            (state.bluetoothEnabled
-                                    ? AppColors.teal
-                                    : AppColors.textMuted)
-                                .withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                      child: Icon(
-                        Icons.bluetooth_rounded,
-                        color: state.bluetoothEnabled
-                            ? AppColors.teal
-                            : AppColors.textSecondary,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Bluetooth Direct Link',
-                            style: GoogleFonts.inter(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          Text(
-                            !state.bluetoothEnabled
-                                ? 'Local backup when Wi-Fi is away'
-                                : state.systemHealth.ble.message ??
-                                      (state.isUsingBle
-                                          ? 'Connected · Live local stream'
-                                          : 'Scanning / Auto-reconnect ready'),
-                            style: GoogleFonts.inter(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    OutlinedButton(
-                      onPressed: onToggleBluetooth,
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(74, 36),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        side: BorderSide(
-                          color: state.bluetoothEnabled
-                              ? AppColors.teal.withValues(alpha: 0.45)
-                              : AppColors.border,
-                        ),
-                        foregroundColor: state.bluetoothEnabled
-                            ? AppColors.teal
-                            : AppColors.textPrimary,
-                      ),
-                      child: Text(
-                        !state.bluetoothEnabled ? 'Connect' : 'Stop',
-                        style: GoogleFonts.inter(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _WeatherTimeStrip extends StatefulWidget {
-  final SunTrackingState sun;
-  final EffectiveTelemetryState state;
-  final bool isLogging;
-  final DateTime? savedAt;
-  final int wifiRssi;
-
-  const _WeatherTimeStrip({
-    required this.sun,
-    required this.state,
-    required this.isLogging,
-    required this.savedAt,
-    required this.wifiRssi,
-  });
-
-  @override
-  State<_WeatherTimeStrip> createState() => _WeatherTimeStripState();
-}
-
-class _WeatherTimeStripState extends State<_WeatherTimeStrip> {
-  late Timer _clock;
-  late DateTime _istNow;
-
-  @override
-  void initState() {
-    super.initState();
-    _istNow = currentNooradiIstTime();
-    _clock = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (mounted) setState(() => _istNow = currentNooradiIstTime());
-    });
-  }
-
-  @override
-  void dispose() {
-    _clock.cancel();
-    super.dispose();
-  }
-
-  IconData _weatherIcon(SunTrackingState sun) {
-    final code = sun.weatherCode ?? 0;
-    if (code >= 95) return Icons.thunderstorm_rounded;
-    if (code >= 51) return Icons.water_drop_rounded;
-    if (code == 3 || (sun.cloudCoverPct ?? 0) >= 75) {
-      return Icons.cloud_rounded;
-    }
-    if (code == 2 || (sun.cloudCoverPct ?? 0) >= 35) {
-      return sun.isNight ? Icons.nights_stay_rounded : Icons.wb_cloudy_rounded;
-    }
-    return sun.isNight ? Icons.nights_stay_rounded : Icons.wb_sunny_rounded;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final sun = widget.sun;
-    final istTimeStr = DateFormat('h:mm a').format(_istNow);
-    final tempStr = sun.temperatureC != null
-        ? '${sun.temperatureC!.toStringAsFixed(0)}°C'
-        : null;
-    final cloudStr = sun.cloudCoverPct != null
-        ? '${sun.cloudCoverPct}% cloud'
-        : null;
-    final weatherSummary = [
-      sun.weatherLabel,
-      if (tempStr != null) tempStr,
-      if (cloudStr != null) cloudStr,
-    ].join(' · ');
-
-    final syncTime = widget.savedAt != null
-        ? DateFormat('h:mm:ss a').format(widget.savedAt!.toLocal())
-        : null;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                _weatherIcon(sun),
-                size: 16,
-                color: sun.isNight ? AppColors.teal : AppColors.solar,
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  'Nooradi, Malappuram · $istTimeStr IST',
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.inter(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-              ),
-              if (widget.wifiRssi != 0 && widget.state.cloudLive) ...[
-                Icon(Icons.wifi_rounded, size: 12, color: AppColors.textMuted),
-                const SizedBox(width: 4),
-                Text(
-                  '${widget.wifiRssi} dBm',
-                  style: GoogleFonts.jetBrainsMono(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textMuted,
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  weatherSummary,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.inter(
-                    fontSize: 11,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Icon(
-                widget.isLogging
-                    ? Icons.cloud_done_outlined
-                    : Icons.sync_rounded,
-                size: 12,
-                color: widget.isLogging
-                    ? AppColors.success
-                    : AppColors.textMuted,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                widget.state.freshness == FreshnessStatus.live
-                    ? 'Synced'
-                    : (syncTime ?? 'Syncing'),
-                style: GoogleFonts.jetBrainsMono(
-                  fontSize: 10.5,
-                  color: AppColors.textMuted,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SensorCard extends StatelessWidget {
-  final IconData icon;
-  final Color accent;
-  final String title;
-  final String status;
-  final String value;
-  final String subtext;
-  final double progress;
-  final String progressLabel;
-
-  const _SensorCard({
-    required this.icon,
-    required this.accent,
-    required this.title,
-    required this.status,
-    required this.value,
-    required this.subtext,
-    required this.progress,
-    required this.progressLabel,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return FlatCard(
-      padding: const EdgeInsets.all(15),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(icon, color: accent, size: 16),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppColors.secondarySurface,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  status,
-                  style: GoogleFonts.inter(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: accent,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            style: GoogleFonts.inter(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              style: GoogleFonts.jetBrainsMono(
-                fontSize: 21,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-                fontFeatures: const [FontFeature.tabularFigures()],
+                ],
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              subtext,
-              maxLines: 1,
-              style: GoogleFonts.jetBrainsMono(
-                fontSize: 11,
-                color: AppColors.textMuted,
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 5,
-              backgroundColor: AppColors.secondarySurface,
-              valueColor: AlwaysStoppedAnimation<Color>(accent),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            progressLabel,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.inter(
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textMuted,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

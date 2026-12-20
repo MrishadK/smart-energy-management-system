@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../domain/models/solar_telemetry.dart';
 import '../../domain/services/alert_engine.dart';
+import '../services/auth_service.dart';
+import '../services/native_live_notification_bridge.dart';
 import '../services/notification_service.dart';
 import '../services/supabase_service.dart';
 import 'telemetry_provider.dart';
@@ -28,6 +32,12 @@ class AlertMonitorNotifier extends Notifier<AlertsViewState> {
   static const _kMaxLoad = 'alert_thresh_max_load';
 
   final AlertEngine _engine = AlertEngine();
+  DateTime? _lastLiveNotifAt;
+  double? _lastLiveAcW;
+  double? _lastLivePvV;
+  double? _lastLivePvW;
+  String? _lastLiveSource;
+  String? _lastLiveLink;
 
   @override
   AlertsViewState build() {
@@ -37,6 +47,30 @@ class AlertMonitorNotifier extends Notifier<AlertsViewState> {
       effectiveTelemetryProvider,
       (_, next) => _evaluateSnapshot(next),
     );
+    ref.listen<AlertSettings>(alertSettingsProvider, (_, next) {
+      if (next.liveNotification) {
+        _lastLiveNotifAt = null;
+        _syncNativeLiveService(next);
+        _updateLiveNotification(ref.read(effectiveTelemetryProvider), next);
+      } else {
+        unawaited(NativeLiveNotificationBridge.stop());
+      }
+    });
+    ref.listen<double>(gridVoltageThresholdProvider, (_, __) {
+      _syncNativeLiveService(ref.read(alertSettingsProvider));
+    });
+    ref.listen(authStateProvider, (_, __) {
+      _syncNativeLiveService(ref.read(alertSettingsProvider));
+    });
+
+    // Emit/start the live ongoing monitor immediately once mounted.
+    Future<void>.microtask(() {
+      try {
+        final settings = ref.read(alertSettingsProvider);
+        _syncNativeLiveService(settings);
+        _updateLiveNotification(ref.read(effectiveTelemetryProvider), settings);
+      } catch (_) {}
+    });
 
     return AlertsViewState(
       activeAlerts: _engine.activeAlerts,
@@ -115,9 +149,11 @@ class AlertMonitorNotifier extends Notifier<AlertsViewState> {
       unawaited(_persistHistory());
     }
 
+    final settings = ref.read(alertSettingsProvider);
+    _updateLiveNotification(telemetryState, settings);
+
     // Dispatch OS notification only on debounced edge transitions
     if (newlyTriggered.isNotEmpty) {
-      final settings = ref.read(alertSettingsProvider);
       for (final alert in newlyTriggered) {
         if ((alert.id == AlertRuleId.criticalLowBattery ||
                 alert.id == AlertRuleId.sustainedLowBattery) &&
@@ -135,6 +171,118 @@ class AlertMonitorNotifier extends Notifier<AlertsViewState> {
         }
       }
     }
+  }
+
+  void _syncNativeLiveService(AlertSettings settings) {
+    if (WidgetsBinding.instance.runtimeType.toString() !=
+        'WidgetsFlutterBinding') {
+      return;
+    }
+    if (!NativeLiveNotificationBridge.isSupported) return;
+    if (settings.liveNotification) {
+      unawaited(
+        NativeLiveNotificationBridge.syncAndStart(
+          ksebThreshold: ref.read(gridVoltageThresholdProvider),
+        ),
+      );
+    } else {
+      unawaited(NativeLiveNotificationBridge.stop());
+    }
+  }
+
+  void _updateLiveNotification(
+    EffectiveTelemetryState telemetryState,
+    AlertSettings settings,
+  ) {
+    // Skip OS notification binder calls during headless widget tests.
+    if (WidgetsBinding.instance.runtimeType.toString() !=
+        'WidgetsFlutterBinding') {
+      return;
+    }
+    // On Android, the native KeravoltLiveService foreground service owns
+    // notification ID 1000 so it keeps updating even when closed from Recents.
+    if (NativeLiveNotificationBridge.isSupported) return;
+    if (!settings.liveNotification || !telemetryState.hasAnyReading) return;
+
+    final r = telemetryState.reading;
+    final ksebThreshold = ref.read(gridVoltageThresholdProvider);
+    final history = ref.read(supabaseServiceProvider.notifier).recentBuffer;
+    final acEval = r.evaluateAcSource(ksebThreshold, history);
+    final isNight = telemetryState.sunState.isNight;
+
+    final double? acW = r.gridValid == false
+        ? null
+        : (acEval.assessment == AcSourceAssessment.off
+              ? 0.0
+              : (r.hasValidAcActivePower ? r.gridPower : null));
+    final double? acV = r.gridValid == false ? null : r.gridVoltage;
+    final double? pvV = r.hasSolarVoltage
+        ? r.displaySolarVoltage
+        : (isNight ? 0.0 : null);
+    final double? pvW = r.hasSolarVoltage && r.hasSolarCurrent
+        ? r.displaySolarPower
+        : (isNight ? 0.0 : null);
+
+    final sourceLabel = acEval.assessment == AcSourceAssessment.ksebLikely
+        ? 'KSEB'
+        : (acEval.assessment == AcSourceAssessment.inverterLikely
+              ? 'Inverter'
+              : (acEval.assessment == AcSourceAssessment.off ? 'Off' : 'AC?'));
+    final linkLabel = telemetryState.isUsingBle
+        ? 'BLE'
+        : (telemetryState.freshness == FreshnessStatus.live
+              ? 'Cloud'
+              : 'Cached');
+
+    final now = DateTime.now();
+    final elapsedMs = _lastLiveNotifAt == null
+        ? 999999
+        : now.difference(_lastLiveNotifAt!).inMilliseconds;
+    final acChanged =
+        (acW == null) != (_lastLiveAcW == null) ||
+        (acW != null &&
+            _lastLiveAcW != null &&
+            (acW - _lastLiveAcW!).abs() >= 5);
+    final pvVChanged =
+        (pvV == null) != (_lastLivePvV == null) ||
+        (pvV != null &&
+            _lastLivePvV != null &&
+            (pvV - _lastLivePvV!).abs() >= 0.5);
+    final pvWChanged =
+        (pvW == null) != (_lastLivePvW == null) ||
+        (pvW != null &&
+            _lastLivePvW != null &&
+            (pvW - _lastLivePvW!).abs() >= 5);
+    final srcChanged = sourceLabel != _lastLiveSource;
+    final linkChanged = linkLabel != _lastLiveLink;
+
+    if (elapsedMs < 3000 &&
+        !acChanged &&
+        !pvVChanged &&
+        !pvWChanged &&
+        !srcChanged &&
+        !linkChanged) {
+      return;
+    }
+
+    _lastLiveNotifAt = now;
+    _lastLiveAcW = acW;
+    _lastLivePvV = pvV;
+    _lastLivePvW = pvW;
+    _lastLiveSource = sourceLabel;
+    _lastLiveLink = linkLabel;
+
+    unawaited(
+      NotificationService.instance.showLiveTelemetry(
+        acWatts: acW,
+        acVolts: acV,
+        solarVolts: pvV,
+        solarWatts: pvW,
+        sourceLabel: sourceLabel,
+        isNight: isNight,
+        linkLabel: linkLabel,
+      ),
+    );
   }
 
   Future<void> updateThresholds(AlertThresholds thresholds) async {

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,15 +6,18 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'src/presentation/themes/app_theme.dart';
 import 'src/presentation/screens/splash_screen.dart';
+import 'src/data/services/native_live_notification_bridge.dart';
 import 'src/data/services/notification_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  GestureBinding.instance.resamplingEnabled = true;
 
   await Supabase.initialize(
-    url: 'https://bhnvknbfimtalosfczcf.supabase.co',
-    publishableKey: 'sb_publishable_mawijktJzll6vYXXxFQcoA_dvUapj30',
+    url: kSupabaseProjectUrl,
+    publishableKey: kSupabasePublishableKey,
   );
+  await NativeLiveNotificationBridge.recoverRotatedSessionIfNeeded();
 
   // Wire up on-device alerts (battery / offline / sharing).
   await NotificationService.instance.init();

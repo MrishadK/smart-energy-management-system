@@ -25,6 +25,19 @@ class NotificationsScreen extends ConsumerWidget {
           child: Column(
             children: [
               _AlertTile(
+                icon: Icons.sensors_rounded,
+                color: AppColors.primary,
+                title: 'Live telemetry status',
+                subtitle:
+                    'Background service updates AC load & solar every 5 s even after closing the app',
+                value: settings.liveNotification,
+                onChanged: (v) {
+                  HapticFeedback.selectionClick();
+                  notifier.setLiveNotification(v);
+                },
+              ),
+              _divider(),
+              _AlertTile(
                 icon: Icons.battery_alert_rounded,
                 color: AppColors.error,
                 title: 'Battery alerts',
@@ -40,7 +53,8 @@ class NotificationsScreen extends ConsumerWidget {
                 icon: Icons.wifi_off_rounded,
                 color: AppColors.warning,
                 title: 'Device offline',
-                subtitle: 'When a device stops sending live data',
+                subtitle:
+                    'Off by default · Alert when gateway stops sending live data',
                 value: settings.offline,
                 onChanged: (v) {
                   HapticFeedback.selectionClick();
@@ -68,8 +82,8 @@ class NotificationsScreen extends ConsumerWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Alerts are delivered on this device while the app is running. '
-                  'Make sure notifications are enabled for Keravolt in your system settings.',
+                  'Live telemetry uses a lightweight Android foreground service so it keeps updating even when closed from Recent Apps. '
+                  'On aggressive battery-saver phones (Xiaomi/OnePlus/Vivo/Realme), set Battery to Unrestricted if it stops overnight.',
                   style: GoogleFonts.inter(
                     fontSize: 12,
                     color: AppColors.textSecondary,

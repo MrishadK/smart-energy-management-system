@@ -224,7 +224,12 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
     }
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        MediaQuery.of(context).padding.bottom + 104,
+      ),
       children: [
         Text(
           'Grid Control',
@@ -241,7 +246,110 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
             fontSize: 12.5,
           ),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 14),
+
+        // ─── Live AC Source Banner (1350 VA Inverter vs KSEB) ────
+        ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            height: 92,
+            decoration: BoxDecoration(
+              color: const Color(0xFF0E0E12),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color:
+                    (acMode == AcSourceMode.ksebGrid
+                            ? AppColors.grid
+                            : acMode == AcSourceMode.inverter
+                            ? AppColors.teal
+                            : AppColors.border)
+                        .withValues(alpha: 0.35),
+              ),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.asset(
+                  acMode == AcSourceMode.inverter
+                      ? 'assets/images/battery_hero.jpg'
+                      : 'assets/images/grid_hero.jpg',
+                  fit: BoxFit.cover,
+                  alignment: Alignment.centerRight,
+                  cacheWidth: 960,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [
+                        const Color(0xFF0C0C0E).withValues(alpha: 0.94),
+                        const Color(0xFF0C0C0E).withValues(alpha: 0.72),
+                        const Color(0xFF0C0C0E).withValues(alpha: 0.25),
+                      ],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        acMode == AcSourceMode.ksebGrid
+                            ? 'KSEB MAINS LIKELY'
+                            : acMode == AcSourceMode.inverter
+                            ? '1350 VA INVERTER BACKUP'
+                            : 'AC OUTPUT STANDBY',
+                        style: GoogleFonts.inter(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.2,
+                          color: acMode == AcSourceMode.ksebGrid
+                              ? AppColors.grid
+                              : acMode == AcSourceMode.inverter
+                              ? AppColors.teal
+                              : Colors.white54,
+                        ),
+                      ),
+                      Text(
+                        r != null && r.gridAvailable
+                            ? '${r.gridPower.toStringAsFixed(0)} W · ${r.gridVoltage.toStringAsFixed(0)} V · ${r.gridApparentPowerVa.toStringAsFixed(0)} VA'
+                            : '0 W · Standby',
+                        style: GoogleFonts.jetBrainsMono(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: r != null && r.gridAvailable
+                              ? (r.gridApparentPowerVa / 1350.0).clamp(0.0, 1.0)
+                              : 0.0,
+                          minHeight: 4,
+                          backgroundColor: Colors.white.withValues(alpha: 0.14),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            acMode == AcSourceMode.ksebGrid
+                                ? AppColors.grid
+                                : AppColors.teal,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
 
         // ─── Relay Hardware Console Hero ──────────────────────
         GlowCard(

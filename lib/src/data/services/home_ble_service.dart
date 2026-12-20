@@ -9,6 +9,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/models/solar_telemetry.dart';
+import '../providers/ota_session_provider.dart';
 
 const homeServiceUuid = 'a9e10000-4b65-7261-766f-6c7400000001';
 const homeControlUuid = 'a9e10002-4b65-7261-766f-6c7400000001';
@@ -89,16 +90,16 @@ class HomeBleDecoder {
     final seq = bytes[1];
     final index = bytes[2];
     final count = bytes[3];
-    if (count == 0 || count > 32 || index >= count) {
+    // ESP32 V6.2 liveJSON emits up to ~1,400 bytes (~88 x 16-byte frames; firmware allows up to 255).
+    if (count == 0 || count > 255 || index >= count) {
       droppedPackets++;
       _resetFrame();
       return null;
     }
 
-    // Evict stale incomplete frame (> 2 seconds old)
+    // Evict stale incomplete frame (> 6 seconds old) so multi-frame V6.2 bursts finish cleanly.
     if (_frameStartedAt != null &&
-        ts.difference(_frameStartedAt!).inMilliseconds > 2000 &&
-        seq != _sequence) {
+        ts.difference(_frameStartedAt!).inMilliseconds > 6000) {
       if (_parts.isNotEmpty) droppedPackets++;
       _resetFrame();
     }
@@ -168,6 +169,7 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
   StreamSubscription? adapterSub;
   int backoffAttempt = 0;
   int reconnectCount = 0;
+  int directConnectFailures = 0;
   final decoder = HomeBleDecoder();
 
   void setHealth(BleLinkStatus status, {String? deviceId, String? message}) {
@@ -220,6 +222,15 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
         await Future<void>.delayed(const Duration(milliseconds: 500));
         continue;
       }
+      // Do not compete with BLE OTA transfers over the ESP32 single-client GATT link.
+      if (ref.read(otaSessionProvider).isBusy) {
+        setHealth(
+          BleLinkStatus.backoffWaiting,
+          message: 'Paused while firmware OTA update is running...',
+        );
+        await Future<void>.delayed(const Duration(seconds: 2));
+        continue;
+      }
       activeConnecting = true;
       try {
         // 1. Check Android BLE permissions cleanly
@@ -262,7 +273,9 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
         final savedRemoteId = prefs.getString(_kLastBleRemoteId);
         BluetoothDevice? target;
 
-        if (savedRemoteId != null && savedRemoteId.isNotEmpty) {
+        if (savedRemoteId != null &&
+            savedRemoteId.isNotEmpty &&
+            directConnectFailures < 2) {
           setHealth(
             BleLinkStatus.connecting,
             deviceId: savedRemoteId,
@@ -272,8 +285,13 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
             final candidate = BluetoothDevice.fromId(savedRemoteId);
             await candidate.connect(timeout: const Duration(seconds: 6));
             target = candidate;
+            directConnectFailures = 0;
           } catch (_) {
+            directConnectFailures++;
             target = null;
+            if (directConnectFailures >= 2) {
+              await prefs.remove(_kLastBleRemoteId);
+            }
           }
         }
 
@@ -329,7 +347,15 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
         }
 
         connectedDevice = target;
+        directConnectFailures = 0;
         await prefs.setString(_kLastBleRemoteId, target.remoteId.str);
+
+        // Request higher MTU to match ESP32 NimBLE setMTU(247) (non-fatal if unsupported).
+        if (Platform.isAndroid) {
+          try {
+            await target.requestMtu(247);
+          } catch (_) {}
+        }
 
         // 5. Discover services & restore characteristics/notifications
         final services = await target.discoverServices();
@@ -370,7 +396,13 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
           final json = decoder.add(bytes);
           if (json == null) return;
           if (json['device_id'] != null &&
-              json['device_id'] != 'ESP32_MAIN_GATEWAY') {
+              json['device_id'].toString().trim() != 'ESP32_MAIN_GATEWAY') {
+            setHealth(
+              BleLinkStatus.connected,
+              deviceId: target?.remoteId.str,
+              message:
+                  'Connected, skipped packet from ${json['device_id']} (expected ESP32_MAIN_GATEWAY).',
+            );
             return;
           }
           final age = (json['sample_age_ms'] as num?)?.toInt() ?? 0;
@@ -383,7 +415,8 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
           setHealth(
             BleLinkStatus.connected,
             deviceId: target?.remoteId.str,
-            message: 'Connected via BLE',
+            message:
+                'Live via BLE · ${decoder.decodedPackets} pkts (${decoder.droppedPackets} dropped)',
           );
           controller.add(reading);
         }, onError: (_) {});
@@ -415,7 +448,7 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
           reconnectCount++;
           setHealth(
             BleLinkStatus.backoffWaiting,
-            message: 'BLE reconnecting in ${expSec}s...',
+            message: 'BLE reconnecting in ${expSec}s... ($e)',
           );
           await teardownConnection();
           activeConnecting = false;

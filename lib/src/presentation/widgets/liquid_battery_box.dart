@@ -6,9 +6,10 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../domain/models/solar_telemetry.dart';
 import '../themes/app_theme.dart';
 
-/// Compact horizontal battery summary card for Overview (left compact liquid graphic,
-/// right percentage, terminal voltage & flow status). Never invents shunt current/runtime.
-class CompactBatteryBankCard extends StatelessWidget {
+/// Compact horizontal battery bank card with live animated dual-layer fluid wave
+/// physics and directional energy flow indicators (charging pulses, discharge
+/// stream, or calm standby ripple). Never fabricates missing shunt current or runtime.
+class CompactBatteryBankCard extends StatefulWidget {
   final double? soc; // null if unavailable
   final double? voltage;
   final double? currentAmps;
@@ -36,8 +37,44 @@ class CompactBatteryBankCard extends StatelessWidget {
     this.onTap,
   });
 
+  @override
+  State<CompactBatteryBankCard> createState() => _CompactBatteryBankCardState();
+}
+
+class _CompactBatteryBankCardState extends State<CompactBatteryBankCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _flowController;
+  double _targetSoc = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _targetSoc = (widget.soc ?? 0.0).clamp(0.0, 1.0);
+    _flowController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2600),
+    )..repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant CompactBatteryBankCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.soc != widget.soc) {
+      _targetSoc = (widget.soc ?? 0.0).clamp(0.0, 1.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _flowController.dispose();
+    super.dispose();
+  }
+
   Color _accentFor(double? socVal, bool available) {
     if (!available || socVal == null) return AppColors.batteryStandby;
+    if (widget.trend == BatteryTrend.charging && socVal > 0.25) {
+      return AppColors.batteryCharge;
+    }
     if (socVal > 0.55) return AppColors.batteryCharge;
     if (socVal > 0.25) return AppColors.batteryDischarge;
     return AppColors.batteryCritical;
@@ -45,231 +82,527 @@ class CompactBatteryBankCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final available = soc != null && voltage != null;
-    final clampedSoc = (soc ?? 0.0).clamp(0.0, 1.0);
-    final accent = _accentFor(soc, available);
+    final available = widget.soc != null && widget.voltage != null;
+    final clampedSoc = available ? _targetSoc : 0.0;
+    final accent = _accentFor(widget.soc, available);
     final pct = available ? '${(clampedSoc * 100).round()}%' : '--%';
+    final isCharging = available && widget.trend == BatteryTrend.charging;
+    final isDischarging = available && widget.trend == BatteryTrend.discharging;
 
-    final card = InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    final statusShort = !available
+        ? 'Unavailable'
+        : isCharging
+        ? 'Charging'
+        : isDischarging
+        ? 'Discharging'
+        : widget.statusLabel;
+
+    final flowDirectionText = !available
+        ? 'Sensor offline'
+        : isCharging
+        ? 'Energy flowing into battery'
+        : isDischarging
+        ? 'Powering AC inverter load'
+        : 'Resting · Balanced';
+
+    return InkWell(
+      onTap: widget.onTap,
+      borderRadius: BorderRadius.circular(22),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 350),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
         decoration: BoxDecoration(
-          color: AppColors.cardBackground,
-          borderRadius: BorderRadius.circular(20),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: available
+                ? [
+                    AppColors.cardBackground,
+                    accent.withValues(alpha: AppColors.isDark ? 0.08 : 0.05),
+                  ]
+                : [AppColors.cardBackground, AppColors.cardBackground],
+          ),
+          borderRadius: BorderRadius.circular(22),
           border: Border.all(
             color: available
-                ? accent.withValues(alpha: 0.28)
+                ? accent.withValues(alpha: isCharging ? 0.42 : 0.26)
                 : AppColors.border,
           ),
+          boxShadow: (isCharging || isDischarging)
+              ? [
+                  BoxShadow(
+                    color: accent.withValues(alpha: 0.10),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+              : null,
         ),
-        child: Row(
-          children: [
-            // Compact vertical terminal + fluid fill illustration on left
-            SizedBox(
-              width: 54,
-              height: 68,
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        child: TweenAnimationBuilder<double>(
+          duration: const Duration(milliseconds: 700),
+          curve: Curves.easeOutCubic,
+          tween: Tween<double>(begin: clampedSoc, end: clampedSoc),
+          builder: (context, animatedSoc, _) {
+            return Row(
+              children: [
+                // ─── Compact Dynamic Fluid Battery Tank ────────────
+                SizedBox(
+                  width: 66,
+                  height: 82,
+                  child: Column(
                     children: [
-                      Container(
-                        width: 10,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: available
-                              ? accent.withValues(alpha: 0.85)
-                              : AppColors.textMuted.withValues(alpha: 0.4),
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(2),
-                          ),
-                        ),
+                      // Twin terminal caps with subtle charge glow
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          for (var i = 0; i < 2; i++)
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 300),
+                              width: 12,
+                              height: 5,
+                              decoration: BoxDecoration(
+                                color: isCharging
+                                    ? accent
+                                    : (available
+                                          ? accent.withValues(alpha: 0.72)
+                                          : AppColors.textMuted.withValues(
+                                              alpha: 0.35,
+                                            )),
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(3),
+                                ),
+                                boxShadow: isCharging
+                                    ? [
+                                        BoxShadow(
+                                          color: accent.withValues(alpha: 0.55),
+                                          blurRadius: 6,
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                            ),
+                        ],
                       ),
-                      Container(
-                        width: 10,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: available
-                              ? accent.withValues(alpha: 0.85)
-                              : AppColors.textMuted.withValues(alpha: 0.4),
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(2),
+                      Expanded(
+                        child: Container(
+                          width: 62,
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: available
+                                  ? accent.withValues(alpha: 0.55)
+                                  : AppColors.border,
+                              width: 1.6,
+                            ),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: AnimatedBuilder(
+                            animation: _flowController,
+                            builder: (context, _) => Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                CustomPaint(
+                                  painter: _CompactFlowTankPainter(
+                                    soc: animatedSoc,
+                                    phase: _flowController.value,
+                                    color: accent,
+                                    hasData: available,
+                                    isCharging: isCharging,
+                                    isDischarging: isDischarging,
+                                  ),
+                                ),
+                                // Subtle glass vertical highlight
+                                Positioned(
+                                  left: 5,
+                                  top: 8,
+                                  bottom: 8,
+                                  child: Container(
+                                    width: 3,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(2),
+                                      color: Colors.white.withValues(
+                                        alpha: AppColors.isDark ? 0.10 : 0.25,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                // Subtle direction icon when active
+                                Center(
+                                  child: Icon(
+                                    !available
+                                        ? Icons.battery_unknown_rounded
+                                        : isCharging
+                                        ? Icons.bolt_rounded
+                                        : isDischarging
+                                        ? Icons.south_rounded
+                                        : Icons.waves_rounded,
+                                    size: available ? 18 : 20,
+                                    color: available
+                                        ? Colors.white.withValues(alpha: 0.92)
+                                        : AppColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ],
                   ),
-                  Expanded(
-                    child: Container(
-                      width: 52,
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(11),
-                        border: Border.all(
-                          color: available
-                              ? accent.withValues(alpha: 0.55)
-                              : AppColors.border,
-                          width: 1.5,
-                        ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: Stack(
-                        alignment: Alignment.bottomCenter,
+                ),
+                const SizedBox(width: 14),
+
+                // ─── Live Readout + Dynamic Energy Flow Strip ──────
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
                         children: [
-                          FractionallySizedBox(
-                            heightFactor: available
-                                ? clampedSoc.clamp(0.08, 1.0)
-                                : 0.0,
-                            widthFactor: 1.0,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    accent.withValues(alpha: 0.72),
-                                    accent.withValues(alpha: 0.95),
-                                  ],
-                                ),
+                          Flexible(
+                            child: Text(
+                              'BATTERY BANK',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.2,
+                                color: AppColors.textMuted,
                               ),
                             ),
                           ),
-                          Center(
-                            child: Icon(
-                              trend == BatteryTrend.charging
-                                  ? Icons.bolt_rounded
-                                  : trend == BatteryTrend.discharging
-                                  ? Icons.arrow_downward_rounded
-                                  : Icons.battery_std_rounded,
-                              size: 18,
-                              color: available
-                                  ? Colors.white.withValues(alpha: 0.95)
-                                  : AppColors.textMuted,
-                            ),
+                          const SizedBox(width: 6),
+                          AnimatedBuilder(
+                            animation: _flowController,
+                            builder: (context, _) {
+                              final pulse =
+                                  0.55 +
+                                  0.45 *
+                                      math.sin(
+                                        _flowController.value * math.pi * 2,
+                                      );
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: accent.withValues(
+                                    alpha: available ? 0.15 : 0.10,
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (isCharging || isDischarging) ...[
+                                      Container(
+                                        width: 6,
+                                        height: 6,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: accent.withValues(
+                                            alpha: pulse,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    Text(
+                                      statusShort,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: available
+                                            ? accent
+                                            : AppColors.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
                         ],
                       ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 14),
-            // Essential percentage, voltage, status & availability on right
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          'BATTERY BANK',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.inter(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.2,
+                      const SizedBox(height: 4),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              pct,
+                              style: GoogleFonts.jetBrainsMono(
+                                fontSize: 25,
+                                fontWeight: FontWeight.w800,
+                                color: available
+                                    ? AppColors.textPrimary
+                                    : AppColors.textMuted,
+                                letterSpacing: -0.5,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              available
+                                  ? '${widget.voltage!.toStringAsFixed(2)} V'
+                                  : '-- V',
+                              style: GoogleFonts.jetBrainsMono(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: accent,
+                              ),
+                            ),
+                            if (widget.hasShuntCurrent &&
+                                widget.currentAmps != null) ...[
+                              const SizedBox(width: 8),
+                              Text(
+                                '${widget.currentAmps!.toStringAsFixed(1)} A',
+                                style: GoogleFonts.jetBrainsMono(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ] else if (available && widget.isEstimated) ...[
+                              const SizedBox(width: 6),
+                              Text(
+                                widget.isStale ? '~Est. (Stale)' : '~Est.',
+                                style: GoogleFonts.inter(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+
+                      // Animated directional flow bar
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: SizedBox(
+                          height: 4,
+                          child: AnimatedBuilder(
+                            animation: _flowController,
+                            builder: (context, _) => CustomPaint(
+                              painter: _AnimatedFlowStripPainter(
+                                phase: _flowController.value,
+                                color: accent,
+                                available: available,
+                                isCharging: isCharging,
+                                isDischarging: isDischarging,
+                              ),
+                              size: const Size(double.infinity, 4),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '$flowDirectionText · ${widget.bankLabel}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
                             color: AppColors.textMuted,
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: accent.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          available
-                              ? (isStale ? 'Est. (Stale)' : 'Est.')
-                              : 'Unavailable',
-                          style: GoogleFonts.inter(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                            color: available ? accent : AppColors.textMuted,
-                          ),
-                        ),
+                        ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Text(
-                        pct,
-                        style: GoogleFonts.jetBrainsMono(
-                          fontSize: 23,
-                          fontWeight: FontWeight.w800,
-                          color: available
-                              ? AppColors.textPrimary
-                              : AppColors.textMuted,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        available ? '${voltage!.toStringAsFixed(2)} V' : '-- V',
-                        style: GoogleFonts.jetBrainsMono(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: accent,
-                        ),
-                      ),
-                      if (hasShuntCurrent && currentAmps != null) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          '${currentAmps!.toStringAsFixed(1)} A',
-                          style: GoogleFonts.jetBrainsMono(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '$statusLabel · $bankLabel',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.inter(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 16,
-                        color: AppColors.textMuted,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
-
-    return card;
   }
+}
+
+class _CompactFlowTankPainter extends CustomPainter {
+  final double soc;
+  final double phase;
+  final Color color;
+  final bool hasData;
+  final bool isCharging;
+  final bool isDischarging;
+
+  _CompactFlowTankPainter({
+    required this.soc,
+    required this.phase,
+    required this.color,
+    required this.hasData,
+    required this.isCharging,
+    required this.isDischarging,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (!hasData) return;
+
+    final clamped = soc.clamp(0.06, 1.0);
+    final fillHeight = size.height * clamped;
+    final topY = size.height - fillHeight;
+    final amplitude = (isCharging || isDischarging) ? 3.2 : 1.8;
+    final twoPi = math.pi * 2;
+
+    // Back translucent wave
+    final backPath = Path()..moveTo(0, size.height);
+    for (double x = 0; x <= size.width; x += 2) {
+      final y =
+          topY +
+          math.sin((x / size.width) * twoPi + phase * twoPi + 1.2) *
+              (amplitude * 0.8);
+      backPath.lineTo(x, y.clamp(0.0, size.height));
+    }
+    backPath
+      ..lineTo(size.width, size.height)
+      ..close();
+    canvas.drawPath(backPath, Paint()..color = color.withValues(alpha: 0.34));
+
+    // Front rich liquid gradient wave
+    final frontPath = Path()..moveTo(0, size.height);
+    for (double x = 0; x <= size.width; x += 2) {
+      final y =
+          topY + math.sin((x / size.width) * twoPi - phase * twoPi) * amplitude;
+      frontPath.lineTo(x, y.clamp(0.0, size.height));
+    }
+    frontPath
+      ..lineTo(size.width, size.height)
+      ..close();
+
+    final gradientPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [color.withValues(alpha: 0.78), color.withValues(alpha: 0.96)],
+      ).createShader(Rect.fromLTWH(0, topY, size.width, fillHeight + 4));
+    canvas.drawPath(frontPath, gradientPaint);
+
+    // Luminous surface meniscus sheen
+    final sheenPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.35)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    final sheen = Path();
+    for (double x = 0; x <= size.width; x += 2) {
+      final y =
+          topY + math.sin((x / size.width) * twoPi - phase * twoPi) * amplitude;
+      if (x == 0) {
+        sheen.moveTo(x, y.clamp(0.0, size.height));
+      } else {
+        sheen.lineTo(x, y.clamp(0.0, size.height));
+      }
+    }
+    canvas.drawPath(sheen, sheenPaint);
+
+    // Rising bubbles on charge / downward flow particles on discharge
+    if (isCharging || isDischarging) {
+      canvas.save();
+      canvas.clipPath(frontPath);
+      final bubblePaint = Paint()
+        ..color = Colors.white.withValues(alpha: 0.38)
+        ..style = PaintingStyle.fill;
+      const seeds = [0.22, 0.48, 0.72, 0.35, 0.61];
+      for (var i = 0; i < seeds.length; i++) {
+        final t = (phase + i * 0.21) % 1.0;
+        final travel = isCharging ? (1.0 - t) : t;
+        final y = topY + 6 + travel * math.max(8.0, fillHeight - 10);
+        final x = size.width * seeds[i] + math.sin((t + i) * twoPi) * 3.0;
+        final radius = 1.4 + (i % 2) * 0.8;
+        canvas.drawCircle(Offset(x, y), radius, bubblePaint);
+      }
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CompactFlowTankPainter old) =>
+      old.soc != soc ||
+      old.phase != phase ||
+      old.color != color ||
+      old.hasData != hasData ||
+      old.isCharging != isCharging ||
+      old.isDischarging != isDischarging;
+}
+
+class _AnimatedFlowStripPainter extends CustomPainter {
+  final double phase;
+  final Color color;
+  final bool available;
+  final bool isCharging;
+  final bool isDischarging;
+
+  _AnimatedFlowStripPainter({
+    required this.phase,
+    required this.color,
+    required this.available,
+    required this.isCharging,
+    required this.isDischarging,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final trackPaint = Paint()
+      ..color = color.withValues(alpha: available ? 0.14 : 0.08);
+    canvas.drawRect(Offset.zero & size, trackPaint);
+
+    if (!available) return;
+
+    if (!isCharging && !isDischarging) {
+      final calm = 0.22 + 0.12 * math.sin(phase * math.pi * 2);
+      canvas.drawRect(
+        Offset.zero & size,
+        Paint()..color = color.withValues(alpha: calm),
+      );
+      return;
+    }
+
+    // Traveling glowing pulse bar in charge (left->right) or discharge (right->left)
+    final dirPhase = isCharging ? phase : (1.0 - phase);
+    final pulseW = size.width * 0.42;
+    final startX = (dirPhase * (size.width + pulseW)) - pulseW;
+    final shader = LinearGradient(
+      colors: [
+        color.withValues(alpha: 0.0),
+        color.withValues(alpha: 0.9),
+        Colors.white.withValues(alpha: 0.85),
+        color.withValues(alpha: 0.9),
+        color.withValues(alpha: 0.0),
+      ],
+    ).createShader(Rect.fromLTWH(startX, 0, pulseW, size.height));
+    canvas.drawRect(
+      Rect.fromLTWH(startX, 0, pulseW, size.height),
+      Paint()..shader = shader,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _AnimatedFlowStripPainter old) =>
+      old.phase != phase ||
+      old.color != color ||
+      old.isCharging != isCharging ||
+      old.isDischarging != isDischarging;
 }
 
 /// Tactile, hardware-inspired battery enclosure filled with animated dual-layer

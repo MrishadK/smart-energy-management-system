@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../themes/app_theme.dart';
+import '../../widgets/changelog_sheet.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/settings_scaffold.dart';
 
@@ -59,16 +60,44 @@ class AboutScreen extends StatelessWidget {
         FlatCard(
           child: Column(
             children: [
-              _row('App Version', 'v1.6.0'),
+              _row('App Version', 'v1.1.0+9'),
               _divider(),
               _row('Platform', 'Keravolt IoT'),
               _divider(),
-              _row('Backend', 'Supabase Realtime + MQTT'),
+              _row('Backend', 'Supabase Realtime + BLE'),
               _divider(),
-              _row('Device Target', 'ESP32 MPPT Gateway'),
+              _row('Device Target', 'ESP32 V6.2 Gateway'),
               _divider(),
               _row('Provisioning', 'Bluetooth LE + Wi-Fi'),
             ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => ChangelogSheet.show(context),
+          child: FlatCard(
+            child: Row(
+              children: [
+                Icon(
+                  Icons.auto_awesome_rounded,
+                  color: AppColors.primary,
+                  size: 18,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'View Update Changelog',
+                    style: GoogleFonts.inter(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              ],
+            ),
           ),
         ),
       ],

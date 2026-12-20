@@ -32,7 +32,12 @@ class SettingsHubScreen extends ConsumerWidget {
     final isLive = telemetryState.isLive;
 
     return ListView(
-      padding: const EdgeInsets.only(top: 16, bottom: 24, left: 16, right: 16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        MediaQuery.of(context).padding.bottom + 104,
+      ),
       children: [
         Text(
           'Settings',
@@ -50,98 +55,118 @@ class SettingsHubScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 20),
 
-        // Active-device status banner
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: AppColors.cardBackground.withValues(
-              alpha: AppColors.isDark ? 0.65 : 1.0,
-            ),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.border),
-            boxShadow: AppColors.cardShadow,
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(
-                  Icons.developer_board_rounded,
-                  color: AppColors.primary,
-                  size: 24,
-                ),
+        // Bespoke ESP32 Hardware Gateway Status Card
+        ClipRRect(
+          borderRadius: BorderRadius.circular(22),
+          child: Container(
+            height: 112,
+            decoration: BoxDecoration(
+              color: const Color(0xFF0E0E12),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: isLive
+                    ? AppColors.primary.withValues(alpha: 0.30)
+                    : AppColors.border,
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Home gateway',
-                      style: GoogleFonts.inter(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
-                      ),
+              boxShadow: AppColors.cardShadow,
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.asset(
+                  'assets/images/gateway_device.jpg',
+                  fit: BoxFit.cover,
+                  alignment: Alignment.centerRight,
+                  cacheWidth: 960,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [
+                        const Color(0xFF0C0C0E).withValues(alpha: 0.94),
+                        const Color(0xFF0C0C0E).withValues(alpha: 0.70),
+                        const Color(0xFF0C0C0E).withValues(alpha: 0.14),
+                      ],
+                      stops: const [0.0, 0.56, 1.0],
                     ),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: isLive
-                                ? AppColors.success
-                                : AppColors.textMuted,
-                            shape: BoxShape.circle,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: isLive
+                                  ? AppColors.success
+                                  : AppColors.textMuted,
+                              shape: BoxShape.circle,
+                              boxShadow: isLive
+                                  ? [
+                                      BoxShadow(
+                                        color: AppColors.success.withValues(
+                                          alpha: 0.6,
+                                        ),
+                                        blurRadius: 8,
+                                      ),
+                                    ]
+                                  : null,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            telemetryState.cloudLive
+                          const SizedBox(width: 7),
+                          Text(
+                            telemetryState.reading.firmwareVersion != null
+                                ? 'FW v${telemetryState.reading.firmwareVersion} · 360 Wp'
+                                : 'ESP32 V6.2 · 360 Wp',
+                            style: GoogleFonts.jetBrainsMono(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Home Gateway',
+                            style: GoogleFonts.inter(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            telemetryState.isUsingBle
+                                ? 'Bluetooth LE live stream'
+                                : telemetryState.cloudLive
                                 ? 'Cloud telemetry live'
-                                : telemetryState.isUsingBle
-                                ? 'Bluetooth LE telemetry live'
                                 : telemetryState.hasAnyReading
                                 ? 'Standby · cached snapshot'
                                 : 'Connecting to gateway',
                             style: GoogleFonts.inter(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
+                              fontSize: 11.5,
+                              color: Colors.white.withValues(alpha: 0.72),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  '360 Wp',
-                  style: GoogleFonts.inter(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 20),

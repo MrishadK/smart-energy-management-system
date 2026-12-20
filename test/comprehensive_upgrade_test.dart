@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,9 +7,12 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:supply/src/data/providers/historical_analytics_provider.dart';
+import 'package:supply/src/data/providers/insights_provider.dart';
 import 'package:supply/src/data/providers/ota_session_provider.dart';
 import 'package:supply/src/data/providers/telemetry_provider.dart';
 import 'package:supply/src/data/services/ble_firmware_updater.dart';
+import 'package:supply/src/data/services/home_ble_service.dart';
+import 'package:supply/src/data/services/notification_service.dart';
 import 'package:supply/src/data/services/supabase_service.dart';
 import 'package:supply/src/domain/models/solar_telemetry.dart';
 import 'package:supply/src/domain/models/v6_diagnostics.dart';
@@ -17,6 +22,8 @@ import 'package:supply/src/domain/services/kseb_tariff_engine.dart';
 import 'package:supply/src/domain/services/solar_analyzer.dart';
 import 'package:supply/src/domain/services/solar_position.dart';
 import 'package:supply/src/presentation/screens/analytics_screen.dart';
+import 'package:supply/src/presentation/screens/solar_performance_screen.dart';
+import 'package:supply/src/presentation/widgets/floating_glass_nav.dart';
 import 'package:supply/src/presentation/widgets/liquid_battery_box.dart';
 import 'package:supply/src/presentation/widgets/power_gauge.dart';
 import 'package:supply/src/presentation/widgets/power_history_chart.dart';
@@ -303,158 +310,222 @@ void main() {
     );
   });
 
-  group(
-    '3. KSEB LT-I Tariff Calculator & ₹4,176 Reference Bill Regression Tests',
-    () {
-      test(
-        'Reproduces exact 503-unit ₹4,176 / ₹4,188 household reference bill',
-        () {
-          final refBill = KsebBillRecord.referenceNov2026();
-          final nl = MeterZoneReading(
-            previousReading: refBill.nlPrev!,
-            currentReading: refBill.nlCurr!,
-          ).compute();
-          final op = MeterZoneReading(
-            previousReading: refBill.opPrev!,
-            currentReading: refBill.opCurr!,
-          ).compute();
-          final pk = MeterZoneReading(
-            previousReading: refBill.pkPrev!,
-            currentReading: refBill.pkCurr!,
-          ).compute();
-
-          expect(nl.consumptionKwh, 254.0);
-          expect(op.consumptionKwh, 164.0);
-          expect(pk.consumptionKwh, 85.0);
-
-          final schedule = KsebTariffSchedule.ksercDec2024(
-            fuelSurchargePerKwhRs: 0.04,
-            meterRentMonthlyRs: 6.0,
-          );
-
-          final calc = KsebTariffEngine.calculate(
-            nlUnits: nl.consumptionKwh,
-            opUnits: op.consumptionKwh,
-            pkUnits: pk.consumptionKwh,
-            schedule: schedule,
-            cycle: BillingCycleType.bimonthly,
-            phase: ConnectionPhase.singlePhase,
-            billingDate: DateTime.utc(2026, 11, 9),
-            latePaymentInterestRs: 12.0,
-          );
-
-          expect(calc.totalUnits, 503.0);
-          expect(calc.monthlyAverageUnits, 251.5);
-          expect(calc.isTelescopic, isFalse);
-          expect(calc.isTodApplied, isTrue);
-          expect(calc.rulingBaseRateRs, 6.75);
-          expect(calc.nlEffectiveRateRs, closeTo(6.075, 1e-6));
-          expect(calc.opEffectiveRateRs, closeTo(6.75, 1e-6));
-          expect(calc.pkEffectiveRateRs, closeTo(8.4375, 1e-6));
-          expect(calc.nlEnergyChargeRs, 1543.05);
-          expect(calc.opEnergyChargeRs, 1107.00);
-          expect(calc.pkEnergyChargeRs, 717.19);
-          expect(calc.energyChargeRs, 3367.24);
-          expect(calc.electricityDutyRs, 336.72);
-          expect(calc.fuelSurchargeRs, 20.12);
-          expect(calc.fixedChargeRs, 440.00);
-          expect(calc.meterRentRs, 12.00);
-          expect(calc.roundOffRs, -0.08);
-          expect(calc.finalBillAmountRs, 4176.00);
-          expect(calc.latePaymentInterestRs, 12.00);
-          expect(calc.totalPayableIncludingInterestRs, 4188.00);
-        },
-      );
-
-      test(
-        'Verifies ToD period IST boundaries (05:59, 06:00, 17:59, 18:00, 21:59, 22:00)',
-        () {
-          DateTime istUtc(int h, int m) => DateTime.utc(
-            2026,
-            12,
-            17,
-            h,
-            m,
-          ).subtract(KsebTodPeriod.istOffset);
-
-          expect(KsebTodPeriod.atInstant(istUtc(5, 59)), KsebTodPeriod.offPeak);
-          expect(KsebTodPeriod.atInstant(istUtc(6, 0)), KsebTodPeriod.normal);
-          expect(KsebTodPeriod.atInstant(istUtc(17, 59)), KsebTodPeriod.normal);
-          expect(KsebTodPeriod.atInstant(istUtc(18, 0)), KsebTodPeriod.peak);
-          expect(KsebTodPeriod.atInstant(istUtc(21, 59)), KsebTodPeriod.peak);
-          expect(KsebTodPeriod.atInstant(istUtc(22, 0)), KsebTodPeriod.offPeak);
-        },
-      );
-
-      test(
-        'Telescopic vs Non-telescopic transition & default fuel surcharge not extrapolated',
-        () {
-          final defSchedule = KsebTariffSchedule.ksercDec2024();
-          expect(defSchedule.fuelSurchargePerKwhRs, 0.0);
-
-          // 500 bimonthly (250/mo) stays telescopic
-          final tele = KsebTariffEngine.calculate(
-            nlUnits: 250,
-            opUnits: 160,
-            pkUnits: 90,
-            schedule: defSchedule,
-            cycle: BillingCycleType.bimonthly,
-          );
-          expect(tele.isTelescopic, isTrue);
-          expect(tele.fixedChargeRs, 320.0); // 160 * 2
-
-          // 650 bimonthly (325/mo) enters 301-350 band (₹7.60 ruling, ₹240*2 fixed)
-          final high = KsebTariffEngine.calculate(
-            nlUnits: 350,
-            opUnits: 200,
-            pkUnits: 100,
-            schedule: defSchedule,
-            cycle: BillingCycleType.bimonthly,
-          );
-          expect(high.isTelescopic, isFalse);
-          expect(high.rulingBaseRateRs, 7.60);
-          expect(high.fixedChargeRs, 480.0);
-        },
-      );
-
-      test('Manual meter rejects negative & validates rollover cleanly', () {
-        final neg = const MeterZoneReading(
-          previousReading: -5,
-          currentReading: 10,
+  group('3. KSEB LT-I Tariff Calculator & ₹4,176 Reference Bill Regression Tests', () {
+    test(
+      'Reproduces exact 503-unit ₹4,176 / ₹4,188 household reference bill',
+      () {
+        final refBill = KsebBillRecord.referenceNov2026();
+        final nl = MeterZoneReading(
+          previousReading: refBill.nlPrev!,
+          currentReading: refBill.nlCurr!,
         ).compute();
-        expect(neg.valid, isFalse);
-
-        final reverseBlocked = const MeterZoneReading(
-          previousReading: 99980,
-          currentReading: 120,
+        final op = MeterZoneReading(
+          previousReading: refBill.opPrev!,
+          currentReading: refBill.opCurr!,
         ).compute();
-        expect(reverseBlocked.valid, isFalse);
-
-        final rolloverOk = const MeterZoneReading(
-          previousReading: 99980,
-          currentReading: 120,
-          meterReplacedOrRollover: true,
-          rolloverModulus: 100000,
+        final pk = MeterZoneReading(
+          previousReading: refBill.pkPrev!,
+          currentReading: refBill.pkCurr!,
         ).compute();
-        expect(rolloverOk.valid, isTrue);
-        expect(rolloverOk.consumptionKwh, 140.0);
-      });
 
-      test('Load shift savings come directly from tariff engine', () {
-        final s = KsebTariffEngine.calculateShiftSavings(
-          nlUnits: 254,
-          opUnits: 164,
-          pkUnits: 85,
-          shiftKwh: 10,
-          schedule: KsebTariffSchedule.ksercDec2024(),
+        expect(nl.consumptionKwh, 254.0);
+        expect(op.consumptionKwh, 164.0);
+        expect(pk.consumptionKwh, 85.0);
+
+        final schedule = KsebTariffSchedule.ksercDec2024(
+          fuelSurchargePerKwhRs: 0.04,
+          meterRentMonthlyRs: 6.0,
         );
-        // 10 * 6.75 * (1.25 - 0.90) = 23.625 * 1.10 (duty) ≈ ₹25.99
-        expect(s.toNormalRs, greaterThan(25.0));
-        // 10 * 6.75 * (1.25 - 1.00) = 16.875 * 1.10 ≈ ₹18.56
-        expect(s.toOffPeakRs, greaterThan(18.0));
-      });
-    },
-  );
+
+        final calc = KsebTariffEngine.calculate(
+          nlUnits: nl.consumptionKwh,
+          opUnits: op.consumptionKwh,
+          pkUnits: pk.consumptionKwh,
+          schedule: schedule,
+          cycle: BillingCycleType.bimonthly,
+          phase: ConnectionPhase.singlePhase,
+          billingDate: DateTime.utc(2026, 11, 9),
+          latePaymentInterestRs: 12.0,
+        );
+
+        expect(calc.totalUnits, 503.0);
+        expect(calc.monthlyAverageUnits, 251.5);
+        expect(calc.isTelescopic, isFalse);
+        expect(calc.isTodApplied, isTrue);
+        expect(calc.rulingBaseRateRs, 6.75);
+        expect(calc.nlEffectiveRateRs, closeTo(6.075, 1e-6));
+        expect(calc.opEffectiveRateRs, closeTo(6.75, 1e-6));
+        expect(calc.pkEffectiveRateRs, closeTo(8.4375, 1e-6));
+        expect(calc.nlEnergyChargeRs, 1543.05);
+        expect(calc.opEnergyChargeRs, 1107.00);
+        expect(calc.pkEnergyChargeRs, 717.19);
+        expect(calc.energyChargeRs, 3367.24);
+        expect(calc.electricityDutyRs, 336.72);
+        expect(calc.fuelSurchargeRs, 20.12);
+        expect(calc.fixedChargeRs, 440.00);
+        expect(calc.meterRentRs, 12.00);
+        expect(calc.roundOffRs, -0.08);
+        expect(calc.finalBillAmountRs, 4176.00);
+        expect(calc.latePaymentInterestRs, 12.00);
+        expect(calc.totalPayableIncludingInterestRs, 4188.00);
+      },
+    );
+
+    test(
+      'Verifies ToD period IST boundaries (05:59, 06:00, 17:59, 18:00, 21:59, 22:00)',
+      () {
+        DateTime istUtc(int h, int m) =>
+            DateTime.utc(2026, 12, 17, h, m).subtract(KsebTodPeriod.istOffset);
+
+        expect(KsebTodPeriod.atInstant(istUtc(5, 59)), KsebTodPeriod.offPeak);
+        expect(KsebTodPeriod.atInstant(istUtc(6, 0)), KsebTodPeriod.normal);
+        expect(KsebTodPeriod.atInstant(istUtc(17, 59)), KsebTodPeriod.normal);
+        expect(KsebTodPeriod.atInstant(istUtc(18, 0)), KsebTodPeriod.peak);
+        expect(KsebTodPeriod.atInstant(istUtc(21, 59)), KsebTodPeriod.peak);
+        expect(KsebTodPeriod.atInstant(istUtc(22, 0)), KsebTodPeriod.offPeak);
+      },
+    );
+
+    test(
+      'Telescopic vs Non-telescopic transition & default fuel surcharge not extrapolated',
+      () {
+        final defSchedule = KsebTariffSchedule.ksercDec2024();
+        expect(defSchedule.fuelSurchargePerKwhRs, 0.0);
+
+        // 500 bimonthly (250/mo) stays telescopic
+        final tele = KsebTariffEngine.calculate(
+          nlUnits: 250,
+          opUnits: 160,
+          pkUnits: 90,
+          schedule: defSchedule,
+          cycle: BillingCycleType.bimonthly,
+        );
+        expect(tele.isTelescopic, isTrue);
+        expect(tele.fixedChargeRs, 320.0); // 160 * 2
+
+        // 650 bimonthly (325/mo) enters 301-350 band (₹7.60 ruling, ₹240*2 fixed)
+        final high = KsebTariffEngine.calculate(
+          nlUnits: 350,
+          opUnits: 200,
+          pkUnits: 100,
+          schedule: defSchedule,
+          cycle: BillingCycleType.bimonthly,
+        );
+        expect(high.isTelescopic, isFalse);
+        expect(high.rulingBaseRateRs, 7.60);
+        expect(high.fixedChargeRs, 480.0);
+      },
+    );
+
+    test('Manual meter rejects negative & validates rollover cleanly', () {
+      final neg = const MeterZoneReading(
+        previousReading: -5,
+        currentReading: 10,
+      ).compute();
+      expect(neg.valid, isFalse);
+
+      final reverseBlocked = const MeterZoneReading(
+        previousReading: 99980,
+        currentReading: 120,
+      ).compute();
+      expect(reverseBlocked.valid, isFalse);
+
+      final rolloverOk = const MeterZoneReading(
+        previousReading: 99980,
+        currentReading: 120,
+        meterReplacedOrRollover: true,
+        rolloverModulus: 100000,
+      ).compute();
+      expect(rolloverOk.valid, isTrue);
+      expect(rolloverOk.consumptionKwh, 140.0);
+    });
+
+    test('Load shift savings come directly from tariff engine', () {
+      final s = KsebTariffEngine.calculateShiftSavings(
+        nlUnits: 254,
+        opUnits: 164,
+        pkUnits: 85,
+        shiftKwh: 10,
+        schedule: KsebTariffSchedule.ksercDec2024(),
+      );
+      // 10 * 6.75 * (1.25 - 0.90) = 23.625 * 1.10 (duty) ≈ ₹25.99
+      expect(s.toNormalRs, greaterThan(25.0));
+      // 10 * 6.75 * (1.25 - 1.00) = 16.875 * 1.10 ≈ ₹18.56
+      expect(s.toOffPeakRs, greaterThan(18.0));
+    });
+
+    test(
+      'Daily 6 kWh running cost does NOT dump full ₹112 bimonthly fixed charge (₹134 bug fixed) and insufficient history refuses fake cycle projection',
+      () {
+        final schedule = KsebTariffSchedule.ksercDec2024();
+        final prevRef = KsebBillRecord.referenceNov2026(); // 503u -> 251.5 u/mo
+
+        // Scenario matching live telemetry: ~6.08 kWh today, only 1 observed day out of 39 elapsed cycle days
+        final evalInsufficient = KsebTariffEngine.evaluateCycleBilling(
+          cycle: BillingCycleType.bimonthly,
+          phase: ConnectionPhase.singlePhase,
+          schedule: schedule,
+          measuredCycleNlUnits: 4.49,
+          measuredCycleOpUnits: 0.87,
+          measuredCyclePkUnits: 0.72,
+          todayNlUnits: 4.49,
+          todayOpUnits: 0.87,
+          todayPkUnits: 0.72,
+          totalElapsedCycleDays: 39,
+          validObservedDays: 1,
+          observedDayEquivalents: 0.81,
+          missingOrLegacyDays: 38,
+          usingManualMeter: false,
+          previousBill: prevRef,
+        );
+
+        // Today's variable running cost is ~₹43 (4.49*6.075 + 0.87*6.75 + 0.72*8.4375 + 10% duty), NEVER ₹134!
+        expect(
+          evalInsufficient.todayCost.variableTotalRs,
+          inInclusiveRange(40.0, 46.0),
+        );
+        expect(
+          evalInsufficient.projectionStatus,
+          CycleProjectionStatus.insufficientData,
+        );
+        expect(evalInsufficient.projectedFinalBill, isNull);
+        expect(evalInsufficient.insufficientDataReason, isNotNull);
+
+        // Scenario with sufficient observed days (10 observed days out of 25 elapsed, missing 15 not treated as 0 kWh!)
+        final evalReliable = KsebTariffEngine.evaluateCycleBilling(
+          cycle: BillingCycleType.bimonthly,
+          phase: ConnectionPhase.singlePhase,
+          schedule: schedule,
+          measuredCycleNlUnits: 50.0,
+          measuredCycleOpUnits: 30.0,
+          measuredCyclePkUnits: 15.0,
+          todayNlUnits: 5.0,
+          todayOpUnits: 3.0,
+          todayPkUnits: 1.5,
+          totalElapsedCycleDays: 25,
+          validObservedDays: 10,
+          observedDayEquivalents: 10.0,
+          missingOrLegacyDays: 15,
+          usingManualMeter: false,
+          previousBill: prevRef,
+        );
+
+        expect(
+          evalReliable.projectionStatus,
+          CycleProjectionStatus.reliableTelemetry,
+        );
+        expect(evalReliable.projectedFinalBill, isNotNull);
+        // Observed daily avg = 95 kWh / 10 observed days = 9.5 kWh/day (not 95 / 25!)
+        expect(evalReliable.observedDailyAvgKwh, closeTo(9.5, 0.01));
+        // Projected full 60d cycle = 570 kWh -> 285 u/mo -> Non-telescopic 251-300 band
+        expect(
+          evalReliable.projectedFinalBill!.totalUnits,
+          closeTo(570.0, 0.1),
+        );
+        expect(evalReliable.projectedFinalBill!.rulingBaseRateRs, 6.75);
+      },
+    );
+  });
 
   group('4. Historical Calendar Provider, Realtime Isolation & UI Tests', () {
     test(
@@ -709,6 +780,14 @@ void main() {
                           bankLabel: '12V 100Ah Flooded',
                         ),
                         SizedBox(height: 12),
+                        CompactBatteryBankCard(
+                          soc: 0.78,
+                          voltage: 13.42,
+                          trend: BatteryTrend.charging,
+                          statusLabel: 'Charging',
+                          bankLabel: '12V 100Ah Flooded',
+                        ),
+                        SizedBox(height: 12),
                         PowerGauge(watts: null, maxWatts: 360),
                         SizedBox(height: 12),
                         PowerHistoryChart(
@@ -824,6 +903,28 @@ void main() {
         expect(picked.source, TelemetryLinkSource.bluetoothLive);
         expect(picked.effective.batteryVoltage, 12.9);
 
+        // Even with server clock skew where cloud timestamp looks newer than BLE,
+        // active direct BLE stays prioritized as bluetoothLive while fresh.
+        final skewedCloud = SolarTelemetry.fromJson({
+          'battery_voltage': 12.8,
+          'created_at': now.toIso8601String(),
+        }, transport: 'supabase');
+        final activeBle = SolarTelemetry.fromJson({
+          'battery_voltage': 13.0,
+          'created_at': now
+              .subtract(const Duration(seconds: 4))
+              .toIso8601String(),
+        }, transport: 'ble');
+        final blePriority = DeviceAvailabilityClassifier.selectFreshestSource(
+          cloud: skewedCloud,
+          ble: activeBle,
+          freshThresholdSec: 20,
+          nowUtc: now,
+        );
+        expect(blePriority.source, TelemetryLinkSource.bluetoothLive);
+        expect(blePriority.effective.batteryVoltage, 13.0);
+        expect(GraphTimeWindow.values.length, 10);
+
         final cls = DeviceAvailabilityClassifier.classify(
           reading: freshCloud,
           freshness: FreshnessStatus.live,
@@ -926,6 +1027,298 @@ void main() {
         );
         expect(alerts, isEmpty);
         expect(engine.activeAlerts, isEmpty);
+      },
+    );
+  });
+
+  group('7. V1.0.7 BLE Decoding, 1350 VA AC Source, Defaults & MPPT Hint', () {
+    test(
+      'HomeBleDecoder reassembles 1,300+ byte (~82 frame) ESP32 V6.2 packet across 4s',
+      () {
+        final decoder = HomeBleDecoder();
+        final payload = <String, dynamic>{
+          'device_id': 'ESP32_MAIN_GATEWAY',
+          'solar_voltage': 33.4,
+          'solar_current': 5.82,
+          'solar_power': 194.39,
+          'battery_voltage': 13.42,
+          'grid_voltage': 239.2,
+          'grid_current': 1.24,
+          'grid_power': 265.0,
+          'grid_frequency': 49.94,
+          'grid_power_factor': 0.89,
+          'grid_available': true,
+          'wifi_rssi': -61,
+          'firmware_version': '6.2.0',
+          'uptime_s': 84512,
+          'free_heap': 121400,
+          'chip_temperature_c': 44.5,
+          'ac_source': 'grid_likely',
+          'ac_source_confirmed': false,
+          'ac_source_method': 'software_voltage_window_v1',
+          'ac_source_reason': 'voltage_above_guard_and_frequency_drift',
+          'ac_source_agreement_pct': 92,
+          'solar_session_kwh': 0.42,
+          'grid_session_kwh': 1.88,
+          'solar_lifetime_kwh': 12.6,
+          'grid_lifetime_kwh': 65.2,
+          'padding_note': List.filled(45, 'v62_telemetry_field').join('_'),
+        };
+        final bytes = utf8.encode(jsonEncode(payload));
+        final count = (bytes.length + 15) ~/ 16;
+        expect(count, greaterThan(40));
+        expect(count, lessThanOrEqualTo(255));
+
+        final start = DateTime.utc(2026, 12, 20, 6, 0, 0);
+        Map<String, dynamic>? decoded;
+        for (var i = 0; i < count; i++) {
+          final sliceEnd = (i * 16 + 16).clamp(0, bytes.length);
+          final frame = <int>[
+            0xa1,
+            7,
+            i,
+            count,
+            ...bytes.sublist(i * 16, sliceEnd),
+          ];
+          // Simulate >2s burst (spread across ~3.5s) to verify 6s timeout
+          final ts = start.add(Duration(milliseconds: i * 40));
+          decoded = decoder.add(frame, now: ts);
+        }
+
+        expect(decoded, isNotNull);
+        expect(decoded!['device_id'], 'ESP32_MAIN_GATEWAY');
+        expect(decoded['firmware_version'], '6.2.0');
+        expect(decoder.decodedPackets, 1);
+        expect(decoder.droppedPackets, 0);
+      },
+    );
+
+    test(
+      '1350 VA multi-evidence AC source classifier separates KSEB sag bypass from crystal-locked inverter',
+      () {
+        // Real Supabase signature: 4452.5 W @ 226 V (>1350 VA rating) => KSEB likely, NOT inverter!
+        final heavySag = SolarTelemetry.fromJson({
+          'grid_voltage': 226.4,
+          'grid_current': 19.7,
+          'grid_power': 4452.5,
+          'grid_frequency': 49.94,
+          'grid_available': true,
+          'battery_voltage': 12.6,
+          'diagnostics': {
+            'ac_source': 'inverter_likely',
+            'ac_source_confirmed': false,
+            'ac_source_frequency_sd_hz': 0.08,
+          },
+        });
+        final heavyEval = heavySag.evaluateAcSource(230.0);
+        expect(heavyEval.assessment, AcSourceAssessment.ksebLikely);
+        expect(heavyEval.evidenceTags, contains('>1350 VA'));
+
+        // Crystal-locked 50.00 Hz @ 224.6 V, 250 W load, battery sagged at night => Inverter likely
+        final realInverter = SolarTelemetry.fromJson({
+          'grid_voltage': 224.6,
+          'grid_current': 1.15,
+          'grid_power': 250.0,
+          'grid_frequency': 50.00,
+          'grid_available': true,
+          'solar_power': 0.0,
+          'battery_voltage': 11.92,
+          'diagnostics': {
+            'ac_source_frequency_sd_hz': 0.005,
+            'ac_source_voltage_sd_v': 0.34,
+          },
+        });
+        final invEval = realInverter.evaluateAcSource(230.0);
+        expect(invEval.assessment, AcSourceAssessment.inverterLikely);
+        expect(invEval.evidenceTags, contains('50 Hz lock'));
+
+        // Drifting grid frequency @ 241 V => KSEB likely
+        final gridNormal = SolarTelemetry.fromJson({
+          'grid_voltage': 241.2,
+          'grid_current': 1.4,
+          'grid_power': 310.0,
+          'grid_frequency': 49.91,
+          'grid_available': true,
+          'diagnostics': {'ac_source_frequency_sd_hz': 0.102},
+        });
+        expect(
+          gridNormal.evaluateAcSource(230.0).assessment,
+          AcSourceAssessment.ksebLikely,
+        );
+
+        // Battery elevated to 13.4 V under 180 W AC load with zero solar => KSEB mains charger likely
+        final mainsCharge = SolarTelemetry.fromJson({
+          'grid_voltage': 227.5,
+          'grid_current': 0.85,
+          'grid_power': 180.0,
+          'grid_frequency': 49.95,
+          'grid_available': true,
+          'solar_power': 0.0,
+          'battery_voltage': 13.4,
+        });
+        expect(
+          mainsCharge.evaluateAcSource(230.0).assessment,
+          AcSourceAssessment.ksebLikely,
+        );
+
+        // Legacy packet with only 220 V still resolves inverterLikely
+        final legacyInv = SolarTelemetry.fromJson({
+          'grid_voltage': 220.0,
+          'grid_available': true,
+        });
+        expect(
+          legacyInv.evaluateAcSource(230.0).assessment,
+          AcSourceAssessment.inverterLikely,
+        );
+
+        // Live 2026-12-20 05:44:45 regression: KSEB at 237.3 V, 50.00 Hz, hz_sd=0, solar=22.38 W!
+        // Previously flipped to Unknown + AcSourceMode.off (showing 0 W on AC Load & Grid)!
+        final liveKsebFlatHz = SolarTelemetry.fromJson({
+          'grid_voltage': 237.3,
+          'grid_current': 1.39,
+          'grid_power': 305.3,
+          'grid_frequency': 50.00,
+          'grid_power_factor': 0.93,
+          'grid_available': true,
+          'battery_voltage': 13.64,
+          'solar_power': 22.38,
+          'diagnostics': {
+            'ac_source': 'grid_likely',
+            'ac_source_confirmed': false,
+            'ac_source_frequency_sd_hz': 0.0,
+            'ac_source_voltage_sd_v': 0.25,
+          },
+        });
+        final liveEval = liveKsebFlatHz.evaluateAcSource(230.0);
+        expect(liveEval.assessment, AcSourceAssessment.ksebLikely);
+        expect(liveEval.mode, AcSourceMode.ksebGrid);
+
+        // Invariant: while AC is present (>5 V), evaluateAcSource MUST NEVER return AcSourceMode.off!
+        final ambiguous = SolarTelemetry.fromJson({
+          'grid_voltage': 228.0,
+          'grid_current': 1.0,
+          'grid_power': 210.0,
+          'grid_frequency': 50.0,
+          'grid_available': true,
+          'battery_voltage': 12.6,
+          'solar_power': 30.0,
+          'diagnostics': {'ac_source_frequency_sd_hz': 0.07},
+        });
+        expect(ambiguous.evaluateAcSource(230.0).mode, isNot(AcSourceMode.off));
+      },
+    );
+
+    test(
+      'AlertSettings turns Device offline alert OFF by default and live status ON',
+      () {
+        const defaults = AlertSettings();
+        expect(defaults.offline, isFalse);
+        expect(defaults.liveNotification, isTrue);
+        expect(defaults.battery, isTrue);
+      },
+    );
+
+    test(
+      'MPPT comparison helper computes est. NOVA-40 output and suggested ACS712 divisor',
+      () {
+        final hint = calculateMpptCalibrationHint(
+          measuredPvKwh: 0.67,
+          mpptDisplayedKwh: 0.45,
+          currentDivisor: 0.033,
+          mpptEfficiency: 0.92,
+        );
+        expect(hint.estMpptOutputKwh, closeTo(0.6164, 0.001));
+        expect(hint.ratioVsPvInput, closeTo(0.6716, 0.005));
+        expect(hint.suggestedDivisor, closeTo(0.045, 0.001));
+        expect(hint.withinFirmwareRange, isFalse);
+      },
+    );
+
+    test(
+      'InsightsSettings defaults to ₹6.75/kWh instead of legacy USD \$0.20',
+      () {
+        const defaults = InsightsSettings();
+        expect(defaults.currencySymbol, '₹');
+        expect(defaults.tariffPerKwh, 6.75);
+        expect(defaults.solarSavings(2.0), closeTo(13.5, 0.001));
+      },
+    );
+
+    testWidgets('FloatingGlassNav switches active destination on tap', (
+      tester,
+    ) async {
+      var selected = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) => Scaffold(
+              bottomNavigationBar: FloatingGlassNav(
+                selectedIndex: selected,
+                onSelected: (i) => setState(() => selected = i),
+                items: const [
+                  FloatingNavItem(
+                    icon: Icons.dashboard_outlined,
+                    selectedIcon: Icons.dashboard_rounded,
+                    label: 'Overview',
+                  ),
+                  FloatingNavItem(
+                    icon: Icons.show_chart_rounded,
+                    selectedIcon: Icons.area_chart_rounded,
+                    label: 'Graphs',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Graphs'));
+      await tester.pumpAndSettle();
+      expect(selected, 1);
+    });
+
+    test(
+      'Small ACS712 zero-offset drift with valid PV voltage reports 0.0 A / 0.0 W instead of Unavailable, while genuine reverse current stays Unavailable',
+      () {
+        // Real 2026-12-20 06:26:44 row: 41.62 V Voc, -0.81 A offset drift vs 1.250 V stale midpoint
+        final driftReading = SolarTelemetry.fromJson({
+          'solar_voltage': 41.62,
+          'solar_current': null,
+          'solar_power': null,
+          'battery_voltage': 13.05,
+          'diagnostics': {
+            'solar_sensor_valid': true,
+            'current_sensor_valid': false,
+            'current_fault': 'reverse_or_offset_error',
+            'current_adc_v': 1.2232,
+            'current_zero_v': 1.25,
+            'current_sensitivity_v_per_a': 0.033,
+            'current_unfiltered_a': -0.812,
+          },
+        });
+        expect(driftReading.hasSolarVoltage, isTrue);
+        expect(driftReading.hasSolarCurrent, isTrue);
+        expect(driftReading.solarCurrent, 0.0);
+        expect(driftReading.solarPower, 0.0);
+        expect(
+          driftReading.v6Diagnostics?.currentFault,
+          'reverse_or_offset_error',
+        );
+
+        // Genuine reverse wiring (-4.5 A) MUST still report Unavailable!
+        final reversedWiring = SolarTelemetry.fromJson({
+          'solar_voltage': 41.62,
+          'solar_current': null,
+          'solar_power': null,
+          'diagnostics': {
+            'solar_sensor_valid': true,
+            'current_sensor_valid': false,
+            'current_fault': 'reverse_or_offset_error',
+            'current_unfiltered_a': -4.5,
+          },
+        });
+        expect(reversedWiring.hasSolarCurrent, isFalse);
       },
     );
   });

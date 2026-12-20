@@ -248,7 +248,9 @@ final tariffSettingsProvider =
       TariffSettingsNotifier.new,
     );
 
-/// Telemetry consumption integrated across the active billing cycle broken down by ToD period.
+/// Telemetry consumption integrated across the active billing cycle broken down by IST ToD period,
+/// strictly separating Today's readings, Cycle-to-Date totals (from `telemetry_daily` + live raw),
+/// Inverter AC output vs KSEB grid import, and missing-day coverage counts.
 class CycleTelemetryConsumption {
   final double acNlKwh;
   final double acOpKwh;
@@ -258,7 +260,29 @@ class CycleTelemetryConsumption {
   final double ksebOpKwh;
   final double ksebPkKwh;
   final double ksebTotalKwh;
+  final double inverterTotalKwh;
   final double solarKwh;
+
+  // Today's isolated consumption since 00:00 IST
+  final double todayAcNlKwh;
+  final double todayAcOpKwh;
+  final double todayAcPkKwh;
+  final double todayAcTotalKwh;
+  final double todayKsebNlKwh;
+  final double todayKsebOpKwh;
+  final double todayKsebPkKwh;
+  final double todayKsebTotalKwh;
+  final double todayInverterKwh;
+  final double todaySolarKwh;
+  final double todayCoveragePct;
+
+  // Coverage & missing-data tracking (missing days never treated as 0 kWh)
+  final int totalDays;
+  final int validTodDays;
+  final int legacySummaryDays;
+  final int missingDays;
+  final double observedDayEquivalents;
+
   final double coveragePct;
   final DateTime fromIst;
   final DateTime toIst;
@@ -272,7 +296,24 @@ class CycleTelemetryConsumption {
     required this.ksebOpKwh,
     required this.ksebPkKwh,
     required this.ksebTotalKwh,
+    required this.inverterTotalKwh,
     required this.solarKwh,
+    required this.todayAcNlKwh,
+    required this.todayAcOpKwh,
+    required this.todayAcPkKwh,
+    required this.todayAcTotalKwh,
+    required this.todayKsebNlKwh,
+    required this.todayKsebOpKwh,
+    required this.todayKsebPkKwh,
+    required this.todayKsebTotalKwh,
+    required this.todayInverterKwh,
+    required this.todaySolarKwh,
+    required this.todayCoveragePct,
+    required this.totalDays,
+    required this.validTodDays,
+    required this.legacySummaryDays,
+    required this.missingDays,
+    required this.observedDayEquivalents,
     required this.coveragePct,
     required this.fromIst,
     required this.toIst,
@@ -287,7 +328,24 @@ class CycleTelemetryConsumption {
       ksebOpKwh = 0,
       ksebPkKwh = 0,
       ksebTotalKwh = 0,
+      inverterTotalKwh = 0,
       solarKwh = 0,
+      todayAcNlKwh = 0,
+      todayAcOpKwh = 0,
+      todayAcPkKwh = 0,
+      todayAcTotalKwh = 0,
+      todayKsebNlKwh = 0,
+      todayKsebOpKwh = 0,
+      todayKsebPkKwh = 0,
+      todayKsebTotalKwh = 0,
+      todayInverterKwh = 0,
+      todaySolarKwh = 0,
+      todayCoveragePct = 0,
+      totalDays = 0,
+      validTodDays = 0,
+      legacySummaryDays = 0,
+      missingDays = 0,
+      observedDayEquivalents = 0,
       coveragePct = 0;
 }
 
@@ -308,44 +366,65 @@ final cycleTelemetryConsumptionProvider =
       );
       final nowUtc = DateTime.now().toUtc();
       final toIst = nowUtc.add(KsebTodPeriod.istOffset);
+      final toIstDate = DateTime(toIst.year, toIst.month, toIst.day);
 
       if (deviceId == null) {
         return CycleTelemetryConsumption.empty(fromIst, toIst);
       }
 
-      final fromUtc = DateTime.utc(
-        fromIst.year,
-        fromIst.month,
-        fromIst.day,
-      ).subtract(KsebTodPeriod.istOffset);
+      String fmtDate(DateTime d) =>
+          '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
       try {
         final res = await Supabase.instance.client
             .rpc(
-              'get_energy_analytics',
+              'get_cycle_billing_telemetry',
               params: {
                 'p_device_id': deviceId,
-                'p_from': fromUtc.toIso8601String(),
-                'p_to': nowUtc.toIso8601String(),
+                'p_from_date': fmtDate(fromIst),
+                'p_to_date': fmtDate(toIstDate),
                 'p_kseb_threshold': ksebThreshold,
                 'p_max_gap_seconds': config.maxIntegrationGapSeconds,
                 'p_tz': 'Asia/Kolkata',
               },
             )
-            .timeout(const Duration(seconds: 10));
+            .timeout(const Duration(seconds: 12));
 
         if (res is Map) {
+          double d(String k) => (res[k] as num?)?.toDouble() ?? 0.0;
+          int i(String k) => (res[k] as num?)?.toInt() ?? 0;
+          final totalDays = i('total_days');
+          final obsEq = d('observed_day_equivalents');
           return CycleTelemetryConsumption(
-            acNlKwh: (res['ac_nl_kwh'] as num?)?.toDouble() ?? 0.0,
-            acOpKwh: (res['ac_op_kwh'] as num?)?.toDouble() ?? 0.0,
-            acPkKwh: (res['ac_pk_kwh'] as num?)?.toDouble() ?? 0.0,
-            acTotalKwh: (res['ac_total_kwh'] as num?)?.toDouble() ?? 0.0,
-            ksebNlKwh: (res['kseb_nl_kwh'] as num?)?.toDouble() ?? 0.0,
-            ksebOpKwh: (res['kseb_op_kwh'] as num?)?.toDouble() ?? 0.0,
-            ksebPkKwh: (res['kseb_pk_kwh'] as num?)?.toDouble() ?? 0.0,
-            ksebTotalKwh: (res['kseb_grid_kwh'] as num?)?.toDouble() ?? 0.0,
-            solarKwh: (res['solar_kwh'] as num?)?.toDouble() ?? 0.0,
-            coveragePct: (res['coverage_pct'] as num?)?.toDouble() ?? 0.0,
+            acNlKwh: d('cycle_ac_nl_kwh'),
+            acOpKwh: d('cycle_ac_op_kwh'),
+            acPkKwh: d('cycle_ac_pk_kwh'),
+            acTotalKwh: d('cycle_ac_total_kwh'),
+            ksebNlKwh: d('cycle_kseb_nl_kwh'),
+            ksebOpKwh: d('cycle_kseb_op_kwh'),
+            ksebPkKwh: d('cycle_kseb_pk_kwh'),
+            ksebTotalKwh: d('cycle_kseb_grid_kwh'),
+            inverterTotalKwh: d('cycle_inverter_ac_kwh'),
+            solarKwh: d('cycle_solar_kwh'),
+            todayAcNlKwh: d('today_ac_nl_kwh'),
+            todayAcOpKwh: d('today_ac_op_kwh'),
+            todayAcPkKwh: d('today_ac_pk_kwh'),
+            todayAcTotalKwh: d('today_ac_total_kwh'),
+            todayKsebNlKwh: d('today_kseb_nl_kwh'),
+            todayKsebOpKwh: d('today_kseb_op_kwh'),
+            todayKsebPkKwh: d('today_kseb_pk_kwh'),
+            todayKsebTotalKwh: d('today_kseb_grid_kwh'),
+            todayInverterKwh: d('today_inverter_ac_kwh'),
+            todaySolarKwh: d('today_solar_kwh'),
+            todayCoveragePct: d('today_coverage_pct'),
+            totalDays: totalDays,
+            validTodDays: i('valid_tod_days'),
+            legacySummaryDays: i('legacy_summary_days'),
+            missingDays: i('missing_days'),
+            observedDayEquivalents: obsEq,
+            coveragePct: totalDays > 0
+                ? (obsEq / totalDays * 100.0).clamp(0.0, 100.0)
+                : 0.0,
             fromIst: fromIst,
             toIst: toIst,
           );

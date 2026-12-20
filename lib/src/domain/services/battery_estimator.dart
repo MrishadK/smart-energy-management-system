@@ -313,8 +313,10 @@ class BatteryEstimator {
     final solarW = current.solarValid != false
         ? current.displaySolarPower
         : 0.0;
-    final acMode = current.acSourceMode(ksebThreshold);
-    final inverterAcW = current.inverterAcPower(ksebThreshold);
+    final acMode = current.acSourceMode(ksebThreshold, history);
+    final inverterAcW = acMode == AcSourceMode.inverter
+        ? current.gridPower
+        : 0.0;
     final mpptEfficiency = 0.92;
     final solarDcW = solarW * mpptEfficiency;
     final inverterDcDrawW = inverterAcW > 5.0
@@ -340,12 +342,16 @@ class BatteryEstimator {
         candidate = BatteryFlowState.standby;
       }
     } else if (acMode == AcSourceMode.ksebGrid) {
-      // KSEB is supplying the AC load directly; cannot observe charger current directly
+      // KSEB is supplying the AC load directly; cannot observe charger current directly.
+      // When battery voltage eases down above fullRestVoltage + 0.1 V (e.g. 14.01 V -> 13.15 V
+      // right after MPPT stops bulk charging), that is surface-charge settling, not inverter discharge.
       if (solarDcW > 20.0 ||
           (hasSlope && dv > 0.06) ||
           current.batteryVoltage >= config.chemistry.fullRestVoltage + 0.55) {
         candidate = BatteryFlowState.estimatedCharging;
-      } else if (hasSlope && dv < -0.07) {
+      } else if (hasSlope &&
+          dv < -0.07 &&
+          current.batteryVoltage < config.chemistry.fullRestVoltage + 0.10) {
         candidate = BatteryFlowState.estimatedDischarging;
       } else if (hasSlope) {
         candidate = BatteryFlowState.standby;

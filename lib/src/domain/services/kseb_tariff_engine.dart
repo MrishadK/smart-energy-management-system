@@ -1011,4 +1011,398 @@ class KsebTariffEngine {
           meterRent,
     );
   }
+
+  /// Evaluates today's running variable energy cost (NL + OP + PK + duty + fuel)
+  /// strictly separated from full-cycle bimonthly fixed charges and meter rent.
+  static DailyRunningCostResult calculateDailyRunningCost({
+    required double todayNlUnits,
+    required double todayOpUnits,
+    required double todayPkUnits,
+    required KsebTariffSchedule schedule,
+    BillingCycleType cycle = BillingCycleType.bimonthly,
+    ConnectionPhase phase = ConnectionPhase.singlePhase,
+    double? referenceCycleMonthlyAvgUnits,
+    String slabSourceLabel = 'Estimated slab',
+  }) {
+    final safeNl = todayNlUnits < 0 ? 0.0 : todayNlUnits;
+    final safeOp = todayOpUnits < 0 ? 0.0 : todayOpUnits;
+    final safePk = todayPkUnits < 0 ? 0.0 : todayPkUnits;
+    final total = safeNl + safeOp + safePk;
+
+    // Resolve marginal rate & slab from reference monthly average (projected or prev bill),
+    // falling back to lowest telescopic only when no higher reference exists.
+    final refMonthly = (referenceCycleMonthlyAvgUnits ?? (total * 30.0)).clamp(
+      0.0,
+      1e6,
+    );
+    final isTelescopic =
+        refMonthly <= schedule.telescopicMonthlyLimitKwh + 1e-9;
+    final applyTod =
+        schedule.todMode == TodEligibilityMode.alwaysEnabled ||
+        (schedule.todMode == TodEligibilityMode.autoByThreshold &&
+            refMonthly > schedule.todMonthlyThresholdKwh + 1e-9);
+
+    double nlRate;
+    double opRate;
+    double pkRate;
+    double? rulingBaseRate;
+    double fixedMonthly;
+    String slabLabel;
+
+    if (isTelescopic) {
+      KsebTariffSlab matched = schedule.telescopicSlabs.first;
+      var lower = 0;
+      for (final s in schedule.telescopicSlabs) {
+        matched = s;
+        if (refMonthly <= s.upToMonthlyKwh + 1e-9) break;
+        if (s.upToMonthlyKwh.isFinite) {
+          lower = s.upToMonthlyKwh.round();
+        }
+      }
+      rulingBaseRate = matched.energyRateRs;
+      nlRate = rulingBaseRate;
+      opRate = rulingBaseRate;
+      pkRate = rulingBaseRate;
+      fixedMonthly = matched.fixedChargeMonthly(phase);
+      final upper = matched.upToMonthlyKwh.isFinite
+          ? matched.upToMonthlyKwh.round()
+          : 250;
+      slabLabel = 'Telescopic $lower–$upper u/mo';
+    } else {
+      KsebTariffSlab selected = schedule.nonTelescopicSlabs.last;
+      var bandStart = schedule.telescopicMonthlyLimitKwh.round() + 1;
+      for (final s in schedule.nonTelescopicSlabs) {
+        if (refMonthly <= s.upToMonthlyKwh + 1e-9) {
+          selected = s;
+          break;
+        }
+        if (s.upToMonthlyKwh.isFinite) {
+          bandStart = s.upToMonthlyKwh.round() + 1;
+        }
+      }
+      rulingBaseRate = selected.energyRateRs;
+      fixedMonthly = selected.fixedChargeMonthly(phase);
+      slabLabel = selected.upToMonthlyKwh.isFinite
+          ? 'Non-telescopic $bandStart–${selected.upToMonthlyKwh.round()} u/mo'
+          : 'Non-telescopic >${bandStart - 1} u/mo';
+
+      if (applyTod) {
+        nlRate = rulingBaseRate * schedule.nlMultiplier;
+        opRate = rulingBaseRate * schedule.opMultiplier;
+        pkRate = rulingBaseRate * schedule.pkMultiplier;
+      } else {
+        nlRate = rulingBaseRate;
+        opRate = rulingBaseRate;
+        pkRate = rulingBaseRate;
+      }
+    }
+
+    final nlCost = round2(safeNl * nlRate);
+    final opCost = round2(safeOp * opRate);
+    final pkCost = round2(safePk * pkRate);
+    final energyCost = round2(nlCost + opCost + pkCost);
+    final duty = round2(energyCost * schedule.electricityDutyFraction);
+    final fuel = round2(total * schedule.fuelSurchargePerKwhRs);
+    final variableTotal = round2(energyCost + duty + fuel);
+
+    final nominalDays = cycle.nominalDays.toDouble();
+    final cycleFixed = fixedMonthly * cycle.months;
+    final cycleRent = schedule.meterRentMonthlyRs * cycle.months;
+    final proratedDailyFixed = round2(cycleFixed / nominalDays);
+    final proratedDailyRent = round2(cycleRent / nominalDays);
+
+    return DailyRunningCostResult(
+      nlUnits: safeNl,
+      opUnits: safeOp,
+      pkUnits: safePk,
+      totalUnits: total,
+      nlEffectiveRateRs: nlRate,
+      opEffectiveRateRs: opRate,
+      pkEffectiveRateRs: pkRate,
+      nlEnergyChargeRs: nlCost,
+      opEnergyChargeRs: opCost,
+      pkEnergyChargeRs: pkCost,
+      energyChargeRs: energyCost,
+      electricityDutyRs: duty,
+      fuelSurchargeRs: fuel,
+      variableTotalRs: variableTotal,
+      proratedDailyFixedChargeRs: proratedDailyFixed,
+      proratedDailyMeterRentRs: proratedDailyRent,
+      totalWithProratedFixedRs: round2(
+        variableTotal + proratedDailyFixed + proratedDailyRent,
+      ),
+      isTodApplied: applyTod,
+      slabLabel: slabLabel,
+      slabSourceLabel: slabSourceLabel,
+      rulingBaseRateRs: rulingBaseRate,
+    );
+  }
+
+  /// Evaluates separated Today Cost, Cycle-to-Date Accrued Cost, and
+  /// Projected Final Cycle Bill without mixing daily consumption with
+  /// unprorated bimonthly fixed charges or treating missing days as 0 kWh.
+  static CycleBillingEvaluation evaluateCycleBilling({
+    required BillingCycleType cycle,
+    required ConnectionPhase phase,
+    required KsebTariffSchedule schedule,
+    required double measuredCycleNlUnits,
+    required double measuredCycleOpUnits,
+    required double measuredCyclePkUnits,
+    required double todayNlUnits,
+    required double todayOpUnits,
+    required double todayPkUnits,
+    required int totalElapsedCycleDays,
+    required int validObservedDays,
+    required double observedDayEquivalents,
+    required int missingOrLegacyDays,
+    required bool usingManualMeter,
+    KsebBillRecord? previousBill,
+    double additionalChargesRs = 0.0,
+    double arrearsRs = 0.0,
+    double latePaymentInterestRs = 0.0,
+  }) {
+    final prevMonthlyAvg = previousBill != null
+        ? previousBill.totalUnits / cycle.months
+        : null;
+
+    if (usingManualMeter) {
+      final manualFull = calculate(
+        nlUnits: measuredCycleNlUnits,
+        opUnits: measuredCycleOpUnits,
+        pkUnits: measuredCyclePkUnits,
+        schedule: schedule,
+        cycle: cycle,
+        phase: phase,
+        additionalChargesRs: additionalChargesRs,
+        arrearsRs: arrearsRs,
+        latePaymentInterestRs: latePaymentInterestRs,
+      );
+      final refAvg = manualFull.monthlyAverageUnits > 0
+          ? manualFull.monthlyAverageUnits
+          : prevMonthlyAvg;
+      final todayCost = calculateDailyRunningCost(
+        todayNlUnits: todayNlUnits,
+        todayOpUnits: todayOpUnits,
+        todayPkUnits: todayPkUnits,
+        schedule: schedule,
+        cycle: cycle,
+        phase: phase,
+        referenceCycleMonthlyAvgUnits: refAvg,
+        slabSourceLabel: manualFull.monthlyAverageUnits > 0
+            ? 'Current manual meter slab'
+            : (prevMonthlyAvg != null
+                  ? 'Prev. bill slab (${previousBill!.totalUnits.toStringAsFixed(0)} u)'
+                  : 'Default base slab'),
+      );
+      return CycleBillingEvaluation(
+        projectionStatus: CycleProjectionStatus.authoritativeManualMeter,
+        todayCost: todayCost,
+        cycleAccruedEnergyAndTaxesRs: round2(
+          manualFull.energyChargeRs +
+              manualFull.electricityDutyRs +
+              manualFull.fuelSurchargeRs,
+        ),
+        cycleProratedFixedAndRentRs: round2(
+          manualFull.fixedChargeRs + manualFull.meterRentRs,
+        ),
+        cycleToDateTotalRs: manualFull.finalBillAmountRs,
+        fullCycleCalculation: manualFull,
+        projectedFinalBill: manualFull,
+        observedDailyAvgKwh: validObservedDays > 0
+            ? manualFull.totalUnits /
+                  totalElapsedCycleDays.clamp(1, cycle.nominalDays)
+            : null,
+        insufficientDataReason: null,
+      );
+    }
+
+    // Telemetry mode: check if sufficient cycle days were actually observed.
+    // Missing or legacy_summary_only days must NEVER be averaged as 0 kWh!
+    final sufficientTelemetry =
+        validObservedDays >= 3 && observedDayEquivalents >= 2.5;
+    final cycleMeasuredTotal =
+        measuredCycleNlUnits + measuredCycleOpUnits + measuredCyclePkUnits;
+
+    if (!sufficientTelemetry) {
+      final todayCost = calculateDailyRunningCost(
+        todayNlUnits: todayNlUnits,
+        todayOpUnits: todayOpUnits,
+        todayPkUnits: todayPkUnits,
+        schedule: schedule,
+        cycle: cycle,
+        phase: phase,
+        referenceCycleMonthlyAvgUnits: prevMonthlyAvg,
+        slabSourceLabel: prevMonthlyAvg != null
+            ? 'Prev. bill slab (${previousBill!.totalUnits.toStringAsFixed(0)} u)'
+            : 'Baseline slab (insufficient cycle history)',
+      );
+      final cycleAccrued = calculateDailyRunningCost(
+        todayNlUnits: measuredCycleNlUnits,
+        todayOpUnits: measuredCycleOpUnits,
+        todayPkUnits: measuredCyclePkUnits,
+        schedule: schedule,
+        cycle: cycle,
+        phase: phase,
+        referenceCycleMonthlyAvgUnits: prevMonthlyAvg,
+        slabSourceLabel: todayCost.slabSourceLabel,
+      );
+      final prorateDays = totalElapsedCycleDays.clamp(1, cycle.nominalDays);
+      final proratedFixedAndRent = round2(
+        (cycleAccrued.proratedDailyFixedChargeRs +
+                cycleAccrued.proratedDailyMeterRentRs) *
+            prorateDays,
+      );
+      final obsAvg = observedDayEquivalents >= 0.25
+          ? cycleMeasuredTotal / observedDayEquivalents
+          : null;
+
+      return CycleBillingEvaluation(
+        projectionStatus: CycleProjectionStatus.insufficientData,
+        todayCost: todayCost,
+        cycleAccruedEnergyAndTaxesRs: cycleAccrued.variableTotalRs,
+        cycleProratedFixedAndRentRs: proratedFixedAndRent,
+        cycleToDateTotalRs: round2(
+          cycleAccrued.variableTotalRs + proratedFixedAndRent,
+        ),
+        fullCycleCalculation: null,
+        projectedFinalBill: null,
+        observedDailyAvgKwh: obsAvg,
+        insufficientDataReason:
+            'Insufficient cycle history ($validObservedDays/${totalElapsedCycleDays}d measured; $missingOrLegacyDays days missing or summary-only). Missing days are not counted as 0 kWh. Collect ≥3 days of telemetry or enter KSEB meter readings.',
+      );
+    }
+
+    // Reliable telemetry (>=3 observed days, using ONLY observed days as denominator!)
+    final projScale = cycle.nominalDays / observedDayEquivalents;
+    final projectedFull = calculate(
+      nlUnits: measuredCycleNlUnits * projScale,
+      opUnits: measuredCycleOpUnits * projScale,
+      pkUnits: measuredCyclePkUnits * projScale,
+      schedule: schedule,
+      cycle: cycle,
+      phase: phase,
+      additionalChargesRs: additionalChargesRs,
+      arrearsRs: arrearsRs,
+      latePaymentInterestRs: latePaymentInterestRs,
+    );
+
+    final todayCost = calculateDailyRunningCost(
+      todayNlUnits: todayNlUnits,
+      todayOpUnits: todayOpUnits,
+      todayPkUnits: todayPkUnits,
+      schedule: schedule,
+      cycle: cycle,
+      phase: phase,
+      referenceCycleMonthlyAvgUnits: projectedFull.monthlyAverageUnits,
+      slabSourceLabel: 'Projected cycle slab',
+    );
+    final cycleAccrued = calculateDailyRunningCost(
+      todayNlUnits: measuredCycleNlUnits,
+      todayOpUnits: measuredCycleOpUnits,
+      todayPkUnits: measuredCyclePkUnits,
+      schedule: schedule,
+      cycle: cycle,
+      phase: phase,
+      referenceCycleMonthlyAvgUnits: projectedFull.monthlyAverageUnits,
+      slabSourceLabel: 'Projected cycle slab',
+    );
+    final prorateFraction =
+        (totalElapsedCycleDays.clamp(1, cycle.nominalDays)) / cycle.nominalDays;
+    final proratedFixedAndRent = round2(
+      (projectedFull.fixedChargeRs + projectedFull.meterRentRs) *
+          prorateFraction,
+    );
+
+    return CycleBillingEvaluation(
+      projectionStatus: CycleProjectionStatus.reliableTelemetry,
+      todayCost: todayCost,
+      cycleAccruedEnergyAndTaxesRs: cycleAccrued.variableTotalRs,
+      cycleProratedFixedAndRentRs: proratedFixedAndRent,
+      cycleToDateTotalRs: round2(
+        cycleAccrued.variableTotalRs + proratedFixedAndRent,
+      ),
+      fullCycleCalculation: projectedFull,
+      projectedFinalBill: projectedFull,
+      observedDailyAvgKwh: cycleMeasuredTotal / observedDayEquivalents,
+      insufficientDataReason: null,
+    );
+  }
+}
+
+enum CycleProjectionStatus {
+  authoritativeManualMeter,
+  reliableTelemetry,
+  insufficientData,
+}
+
+class DailyRunningCostResult {
+  final double nlUnits;
+  final double opUnits;
+  final double pkUnits;
+  final double totalUnits;
+  final double nlEffectiveRateRs;
+  final double opEffectiveRateRs;
+  final double pkEffectiveRateRs;
+  final double nlEnergyChargeRs;
+  final double opEnergyChargeRs;
+  final double pkEnergyChargeRs;
+  final double energyChargeRs;
+  final double electricityDutyRs;
+  final double fuelSurchargeRs;
+  final double variableTotalRs;
+  final double proratedDailyFixedChargeRs;
+  final double proratedDailyMeterRentRs;
+  final double totalWithProratedFixedRs;
+  final bool isTodApplied;
+  final String slabLabel;
+  final String slabSourceLabel;
+  final double? rulingBaseRateRs;
+
+  const DailyRunningCostResult({
+    required this.nlUnits,
+    required this.opUnits,
+    required this.pkUnits,
+    required this.totalUnits,
+    required this.nlEffectiveRateRs,
+    required this.opEffectiveRateRs,
+    required this.pkEffectiveRateRs,
+    required this.nlEnergyChargeRs,
+    required this.opEnergyChargeRs,
+    required this.pkEnergyChargeRs,
+    required this.energyChargeRs,
+    required this.electricityDutyRs,
+    required this.fuelSurchargeRs,
+    required this.variableTotalRs,
+    required this.proratedDailyFixedChargeRs,
+    required this.proratedDailyMeterRentRs,
+    required this.totalWithProratedFixedRs,
+    required this.isTodApplied,
+    required this.slabLabel,
+    required this.slabSourceLabel,
+    required this.rulingBaseRateRs,
+  });
+}
+
+class CycleBillingEvaluation {
+  final CycleProjectionStatus projectionStatus;
+  final DailyRunningCostResult todayCost;
+  final double cycleAccruedEnergyAndTaxesRs;
+  final double cycleProratedFixedAndRentRs;
+  final double cycleToDateTotalRs;
+  final KsebBillCalculation? fullCycleCalculation;
+  final KsebBillCalculation? projectedFinalBill;
+  final double? observedDailyAvgKwh;
+  final String? insufficientDataReason;
+
+  const CycleBillingEvaluation({
+    required this.projectionStatus,
+    required this.todayCost,
+    required this.cycleAccruedEnergyAndTaxesRs,
+    required this.cycleProratedFixedAndRentRs,
+    required this.cycleToDateTotalRs,
+    required this.fullCycleCalculation,
+    required this.projectedFinalBill,
+    required this.observedDailyAvgKwh,
+    required this.insufficientDataReason,
+  });
 }

@@ -1,5 +1,7 @@
 // Domain models for Keravolt solar, battery, and AC telemetry.
 
+import 'dart:math' as math;
+
 import 'measurement_quality.dart';
 import 'v6_diagnostics.dart';
 
@@ -28,6 +30,24 @@ enum AcSourceAssessment {
 
   final String label;
   const AcSourceAssessment(this.label);
+}
+
+/// Multi-evidence AC source classification calibrated to the 1350 VA inverter
+/// and real KSEB mains signatures (load vs rating, frequency SD, battery sag/float, voltage).
+class AcSourceEvaluation {
+  final AcSourceAssessment assessment;
+  final AcSourceMode mode;
+  final String reason;
+  final int confidencePct;
+  final List<String> evidenceTags;
+
+  const AcSourceEvaluation({
+    required this.assessment,
+    required this.mode,
+    required this.reason,
+    required this.confidencePct,
+    this.evidenceTags = const [],
+  });
 }
 
 /// Transport-aware freshness state (Phase 3.11).
@@ -248,14 +268,42 @@ class SolarTelemetry {
     final rawSolarI = _toDouble(json['solar_current']);
     final rawSolarP = _toDouble(json['solar_power']);
 
+    // When PV voltage is valid (>=10V) and ESP32 flags `reverse_or_offset_error`
+    // only because the ACS712 baseline drifted slightly negative (e.g. -0.5 to -1.2 A
+    // against a stale midpoint like 1.250 V vs actual 1.236 V), treat solar current
+    // and power as genuine 0.0 while keeping `current_fault` intact in diagnostics.
+    final currentFaultCode =
+        (diag['current_fault'] ?? json['current_fault'] ?? '')
+            .toString()
+            .trim()
+            .toLowerCase();
+    double? rawUnfilteredA = _toDouble(diag['current_unfiltered_a']);
+    if (rawUnfilteredA == null) {
+      final cAdc = _toDouble(diag['current_adc_v']);
+      final cZero = _toDouble(diag['current_zero_v']);
+      final cSens = _toDouble(diag['current_sensitivity_v_per_a']);
+      if (cAdc != null && cZero != null && cSens != null && cSens > 0) {
+        rawUnfilteredA = (cAdc - cZero) / cSens;
+      }
+    }
+    final isSmallZeroOffsetDrift =
+        rawSolarV != null &&
+        rawSolarV >= solarDisplayThreshold &&
+        rawSolarI == null &&
+        currentFaultCode == 'reverse_or_offset_error' &&
+        rawUnfilteredA != null &&
+        rawUnfilteredA >= -1.2 &&
+        rawUnfilteredA <= 0.1;
+
     final solarV = (rawSolarV ?? 0.0).clamp(0.0, double.infinity);
-    final solarI = (rawSolarI ?? 0.0).abs();
-    final solarP =
-        (rawSolarP ??
-                (rawSolarV != null && rawSolarI != null
-                    ? solarV * solarI
-                    : 0.0))
-            .abs();
+    final solarI = isSmallZeroOffsetDrift ? 0.0 : (rawSolarI ?? 0.0).abs();
+    final solarP = isSmallZeroOffsetDrift
+        ? 0.0
+        : (rawSolarP ??
+                  (rawSolarV != null && rawSolarI != null
+                      ? solarV * solarI
+                      : 0.0))
+              .abs();
 
     final rawBattV = _toDouble(json['battery_voltage']);
     final rawBattI = _toDouble(json['battery_current']);
@@ -334,10 +382,12 @@ class SolarTelemetry {
       solarVoltageValid: diag['solar_sensor_valid'] is bool
           ? (diag['solar_sensor_valid'] == true && rawSolarV != null)
           : (rawSolarV != null),
-      solarCurrentValid: diag['current_sensor_valid'] is bool
-          ? (diag['current_sensor_valid'] == true &&
-                (rawSolarI != null || rawSolarP != null))
-          : (rawSolarI != null || rawSolarP != null),
+      solarCurrentValid: isSmallZeroOffsetDrift
+          ? true
+          : (diag['current_sensor_valid'] is bool
+                ? (diag['current_sensor_valid'] == true &&
+                      (rawSolarI != null || rawSolarP != null))
+                : (rawSolarI != null || rawSolarP != null)),
       batteryCurrentValid:
           shuntDeclared && (rawBattI != null || rawBattP != null),
       batteryVoltageValid: diag['battery_sensor_valid'] is bool
@@ -421,8 +471,11 @@ class SolarTelemetry {
   /// Whether solar current or power is present in this packet.
   bool get hasSolarCurrent => solarCurrentValid ?? (solarValid == true);
 
-  /// Default AC voltage cutoff separating Inverter (~220V) from KSEB Grid (>=230V).
+  /// Default AC voltage cutoff separating Inverter (~220–228V) from KSEB Grid (>=230V).
   static const double defaultKsebVoltageThreshold = 230.0;
+
+  /// Installed inverter apparent power rating (1350 VA).
+  static const double defaultInverterRatingVa = 1350.0;
 
   /// Solar voltage below 10V is night/noise — display as zero.
   static const double solarDisplayThreshold = 10.0;
@@ -435,47 +488,278 @@ class SolarTelemetry {
   bool get isAcSourcePhysicallyConfirmed =>
       confirmedAcSource != null && (v6Diagnostics?.acSourceConfirmed == true);
 
+  /// Multi-evidence software AC source evaluation calibrated for a 1350 VA inverter:
+  /// 1. Load vs 1350 VA rating (heavy load >1350 VA indicates KSEB bypass even on voltage sag <230 V).
+  /// 2. Frequency stability (crystal-locked <=0.025 Hz -> Inverter; drifting >=0.05 Hz -> KSEB).
+  /// 3. Battery voltage/sag under low-solar AC load (<12.15 V -> Inverter; >=13.0 V -> KSEB charger).
+  /// 4. Voltage level & regulation SD relative to [ksebThreshold].
+  /// 5. Firmware ESP32 hint (tie-breaker only, never overrides hard physics).
+  AcSourceEvaluation evaluateAcSource([
+    double ksebThreshold = defaultKsebVoltageThreshold,
+    List<SolarTelemetry>? recentHistory,
+    double inverterRatingVa = defaultInverterRatingVa,
+  ]) {
+    if (!gridAvailable || gridVoltage <= 5.0) {
+      return const AcSourceEvaluation(
+        assessment: AcSourceAssessment.off,
+        mode: AcSourceMode.off,
+        reason: 'No AC voltage present',
+        confidencePct: 100,
+      );
+    }
+
+    if (isAcSourcePhysicallyConfirmed) {
+      final raw = confirmedAcSource!.trim().toLowerCase();
+      if (raw.contains('grid') || raw.contains('kseb')) {
+        return AcSourceEvaluation(
+          assessment: AcSourceAssessment.ksebLikely,
+          mode: AcSourceMode.ksebGrid,
+          reason: 'Confirmed by hardware sensor',
+          confidencePct: 100,
+          evidenceTags: const ['confirmed'],
+        );
+      }
+      if (raw.contains('inverter')) {
+        return AcSourceEvaluation(
+          assessment: AcSourceAssessment.inverterLikely,
+          mode: AcSourceMode.inverter,
+          reason: 'Confirmed by hardware sensor',
+          confidencePct: 100,
+          evidenceTags: const ['confirmed'],
+        );
+      }
+    }
+
+    final diag = v6Diagnostics;
+    final rawSource = (confirmedAcSource ?? diag?.acSource ?? '')
+        .trim()
+        .toLowerCase();
+
+    // Compute rolling frequency SD, voltage SD, and battery drop when history is provided
+    double? hzSd = diag?.acSourceFrequencySdHz;
+    double? hzMean;
+    double? voltSd = diag?.acSourceVoltageSdV;
+    double? battDrop;
+    final validHist = recentHistory == null
+        ? const <SolarTelemetry>[]
+        : recentHistory
+              .where((e) => e.gridAvailable && e.gridVoltage > 80.0)
+              .toList();
+
+    if (validHist.length >= 4) {
+      final sorted = List<SolarTelemetry>.from(validHist)
+        ..sort(
+          (a, b) => (a.createdAt ?? DateTime(0)).compareTo(
+            b.createdAt ?? DateTime(0),
+          ),
+        );
+      final recent = sorted.length > 20
+          ? sorted.sublist(sorted.length - 20)
+          : sorted;
+
+      final freqs = recent
+          .where((e) => e.gridFrequency >= 45.0 && e.gridFrequency <= 65.0)
+          .map((e) => e.gridFrequency)
+          .toList();
+      if (freqs.length >= 4) {
+        final mean = freqs.reduce((a, b) => a + b) / freqs.length;
+        hzMean = mean;
+        if (hzSd == null) {
+          final variance =
+              freqs.fold<double>(0.0, (s, x) => s + (x - mean) * (x - mean)) /
+              freqs.length;
+          hzSd = math.sqrt(variance);
+        }
+      }
+
+      if (voltSd == null) {
+        final volts = recent.map((e) => e.gridVoltage).toList();
+        final vMean = volts.reduce((a, b) => a + b) / volts.length;
+        final vVar =
+            volts.fold<double>(0.0, (s, x) => s + (x - vMean) * (x - vMean)) /
+            volts.length;
+        voltSd = math.sqrt(vVar);
+      }
+
+      final batts = recent
+          .where((e) => e.batteryVoltageValid && e.displaySolarPower < 20.0)
+          .toList();
+      if (batts.length >= 4) {
+        battDrop = batts.last.batteryVoltage - batts.first.batteryVoltage;
+      }
+    }
+
+    // Positive score => KSEB mains likely; Negative score => 1350 VA Inverter likely
+    double score = 0.0;
+    final tags = <String>[];
+    final reasons = <String>[];
+
+    // 1. Load vs 1350 VA inverter rating (strongest bypass discriminator during grid sag!)
+    final effectiveVa = gridApparentPowerVa > 0
+        ? gridApparentPowerVa
+        : (gridPower > 0 ? gridPower : 0.0);
+    final overloadedByVa = effectiveVa > inverterRatingVa;
+    final overloadedByW = gridPower > inverterRatingVa * 0.96;
+    if (overloadedByVa || overloadedByW) {
+      score += 6.0;
+      tags.add('>${inverterRatingVa.round()} VA');
+      reasons.add(
+        'Load ${effectiveVa.round()} VA exceeds ${inverterRatingVa.round()} VA inverter rating',
+      );
+    }
+
+    // 2. Frequency stability discriminator (live KSEB also sits at 50.00 Hz / SD=0.000
+    // at 236–240 V, so only treat crystal-locked 50 Hz as inverter evidence inside <230 V band!).
+    if (hzSd != null) {
+      final near50 = hzMean == null
+          ? (gridFrequency - 50.0).abs() <= 0.08
+          : (hzMean - 50.0).abs() <= 0.06;
+      if (hzSd >= 0.050) {
+        score += 3.0;
+        tags.add('Grid Hz drift');
+        reasons.add('Grid frequency drift (SD ${hzSd.toStringAsFixed(3)} Hz)');
+      } else if (hzSd <= 0.025 &&
+          near50 &&
+          gridVoltage < ksebThreshold &&
+          !overloadedByVa &&
+          !overloadedByW) {
+        score -= 2.0;
+        tags.add('50 Hz lock');
+        reasons.add(
+          'Crystal-stable 50.00 Hz (SD ${hzSd.toStringAsFixed(3)} Hz)',
+        );
+      }
+    }
+
+    // 3. Battery voltage / sag under low-solar AC load
+    final lowSolar = !hasSolarCurrent || displaySolarPower < 20.0;
+    if (batteryVoltageValid && lowSolar && gridPower >= 80.0) {
+      if (batteryVoltage < 12.15) {
+        score -= 2.5;
+        tags.add('Batt sag');
+        reasons.add(
+          'Battery at ${batteryVoltage.toStringAsFixed(2)} V under ${gridPower.round()} W load',
+        );
+      } else if (batteryVoltage >= 13.0) {
+        score += 2.0;
+        tags.add('Mains charge');
+        reasons.add(
+          'Battery elevated (${batteryVoltage.toStringAsFixed(2)} V) with no solar',
+        );
+      }
+    }
+    if (battDrop != null &&
+        battDrop <= -0.15 &&
+        lowSolar &&
+        gridPower >= 60.0) {
+      score -= 1.5;
+      tags.add('Batt drop');
+    }
+
+    // 4. AC voltage level & regulation SD
+    if (gridVoltage < 195.0) {
+      score += 2.5;
+      tags.add('Grid sag');
+      reasons.add(
+        'Mains brownout voltage (${gridVoltage.toStringAsFixed(0)} V)',
+      );
+    } else if (gridVoltage >= ksebThreshold + 3.0) {
+      score += 4.0;
+      tags.add('${gridVoltage.toStringAsFixed(0)} V');
+      reasons.add('Mains band (${gridVoltage.toStringAsFixed(0)} V)');
+    } else if (gridVoltage >= ksebThreshold) {
+      score += 2.5;
+      tags.add('${gridVoltage.toStringAsFixed(0)} V');
+      reasons.add('Above ${ksebThreshold.toStringAsFixed(0)} V threshold');
+    } else if (gridVoltage >= 210.0) {
+      if (voltSd != null && voltSd <= 1.2) {
+        score -= 1.5;
+        tags.add('Reg. ${gridVoltage.toStringAsFixed(0)} V');
+        reasons.add(
+          'Regulated ${gridVoltage.toStringAsFixed(0)} V output (SD ${voltSd.toStringAsFixed(1)} V)',
+        );
+      } else {
+        score -= 1.0;
+        tags.add('${gridVoltage.toStringAsFixed(0)} V');
+        reasons.add('Below ${ksebThreshold.toStringAsFixed(0)} V band');
+      }
+    }
+
+    // 5. Mild tie-breaker from ESP32 hint when not conflicting with overload physics
+    if (!overloadedByVa && !overloadedByW) {
+      if (rawSource.contains('grid') || rawSource.contains('kseb')) {
+        score += 0.5;
+      } else if (rawSource.contains('inverter')) {
+        score -= 0.5;
+      }
+    }
+
+    final confidence = (50 + (score.abs() * 8.5)).clamp(50.0, 97.0).round();
+    final primaryReason = reasons.isNotEmpty
+        ? reasons.first
+        : 'Inferred from AC signature (${gridVoltage.toStringAsFixed(0)} V)';
+
+    if (score >= 0.75) {
+      return AcSourceEvaluation(
+        assessment: AcSourceAssessment.ksebLikely,
+        mode: AcSourceMode.ksebGrid,
+        reason: primaryReason,
+        confidencePct: confidence,
+        evidenceTags: tags,
+      );
+    }
+    if (score <= -0.75) {
+      return AcSourceEvaluation(
+        assessment: AcSourceAssessment.inverterLikely,
+        mode: AcSourceMode.inverter,
+        reason: primaryReason,
+        confidencePct: confidence,
+        evidenceTags: tags,
+      );
+    }
+
+    // Never return AcSourceMode.off while AC voltage (> 5 V) is physically present!
+    final fallbackMode = gridVoltage < ksebThreshold
+        ? AcSourceMode.inverter
+        : AcSourceMode.ksebGrid;
+    if (rawSource.contains('re_evaluat') || rawSource.contains('reevaluat')) {
+      return AcSourceEvaluation(
+        assessment: AcSourceAssessment.reEvaluating,
+        mode: fallbackMode,
+        reason: 'Conflicting AC voltage & frequency signals',
+        confidencePct: 45,
+        evidenceTags: tags,
+      );
+    }
+    return AcSourceEvaluation(
+      assessment: AcSourceAssessment.unknown,
+      mode: fallbackMode,
+      reason: 'Insufficient evidence (${gridVoltage.toStringAsFixed(0)} V)',
+      confidencePct: 40,
+      evidenceTags: tags,
+    );
+  }
+
   /// Software-inferred AC source classification with explicit uncertainty labels.
   AcSourceAssessment assessAcSource([
     double ksebThreshold = defaultKsebVoltageThreshold,
-  ]) {
-    if (!gridAvailable || gridVoltage <= 5.0) {
-      return AcSourceAssessment.off;
-    }
-    final rawSource = (confirmedAcSource ?? v6Diagnostics?.acSource ?? '')
-        .trim()
-        .toLowerCase();
-    if (rawSource.contains('re_evaluat') || rawSource.contains('reevaluat')) {
-      return AcSourceAssessment.reEvaluating;
-    }
-    if (rawSource == 'unknown' || rawSource == 'ambiguous') {
-      return AcSourceAssessment.unknown;
-    }
-    if (rawSource.contains('grid') || rawSource.contains('kseb')) {
-      return AcSourceAssessment.ksebLikely;
-    }
-    if (rawSource.contains('inverter')) {
-      return AcSourceAssessment.inverterLikely;
-    }
-    // Legacy V5 fallback: inferred strictly from voltage band, never confirmed.
-    return gridVoltage < ksebThreshold
-        ? AcSourceAssessment.inverterLikely
-        : AcSourceAssessment.ksebLikely;
-  }
+    List<SolarTelemetry>? recentHistory,
+    double inverterRatingVa = defaultInverterRatingVa,
+  ]) => evaluateAcSource(
+    ksebThreshold,
+    recentHistory,
+    inverterRatingVa,
+  ).assessment;
 
   /// Classifies the inverter-output PZEM-004T AC reading as Off, Inverter, or KSEB Grid.
   AcSourceMode acSourceMode([
     double ksebThreshold = defaultKsebVoltageThreshold,
+    List<SolarTelemetry>? recentHistory,
+    double inverterRatingVa = defaultInverterRatingVa,
   ]) {
+    final ev = evaluateAcSource(ksebThreshold, recentHistory, inverterRatingVa);
+    if (ev.mode != AcSourceMode.off) return ev.mode;
     if (!gridAvailable || gridVoltage <= 5.0) return AcSourceMode.off;
-    if (confirmedAcSource == 'grid_bypass' ||
-        confirmedAcSource == 'grid_likely') {
-      return AcSourceMode.ksebGrid;
-    }
-    if (confirmedAcSource == 'inverter_battery' ||
-        confirmedAcSource == 'inverter_likely') {
-      return AcSourceMode.inverter;
-    }
     return gridVoltage < ksebThreshold
         ? AcSourceMode.inverter
         : AcSourceMode.ksebGrid;

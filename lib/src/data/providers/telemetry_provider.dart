@@ -163,16 +163,8 @@ class DeviceAvailabilityClassifier {
         ble.freshnessFor(liveWindow: liveWindow, now: now) !=
             FreshnessStatus.stale;
 
-    if (bleFresh && cloudFresh) {
-      final bleTs = ble.createdAt?.toUtc();
-      final cloudTs = cloud.createdAt?.toUtc();
-      if (bleTs != null &&
-          cloudTs != null &&
-          !cloudTs.isAfter(bleTs.add(const Duration(seconds: 1)))) {
-        return (effective: ble, source: TelemetryLinkSource.bluetoothLive);
-      }
-      return (effective: cloud, source: TelemetryLinkSource.cloudLive);
-    }
+    // Whenever direct Bluetooth telemetry is active & fresh, prefer it immediately
+    // over cloud HTTP so local BLE updates are instant and unaffected by server clock skew.
     if (bleFresh) {
       return (effective: ble, source: TelemetryLinkSource.bluetoothLive);
     }
@@ -528,7 +520,10 @@ final effectiveTelemetryProvider = Provider<EffectiveTelemetryState>((ref) {
         freshness == FreshnessStatus.offline,
   );
 
-  final confirmedInverterW = effective.inverterAcPower(ksebThreshold);
+  final acMode = effective.acSourceMode(ksebThreshold, history);
+  final confirmedInverterW = acMode == AcSourceMode.inverter
+      ? effective.gridPower
+      : 0.0;
   final runtimePrediction = BatteryEstimator.predictRuntime(
     socEstimate: socEstimate,
     config: config,

@@ -172,7 +172,12 @@ class _HomeInsightsScreenState extends ConsumerState<HomeInsightsScreen> {
     final fitsBudget = expectedHours.isInfinite || expectedHours >= _hours;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        MediaQuery.of(context).padding.bottom + 104,
+      ),
       children: [
         Text(
           'Energy Insights',

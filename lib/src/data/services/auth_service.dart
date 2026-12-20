@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'native_live_notification_bridge.dart';
+
 /// Keys
 const _kOnboarded = 'onboarding_complete';
 const _kDeviceId = 'provisioned_device_id';
@@ -78,6 +80,7 @@ class AuthService {
 
   /// Sign out
   static Future<void> signOut() async {
+    await NativeLiveNotificationBridge.stop();
     await _client.auth.signOut();
   }
 

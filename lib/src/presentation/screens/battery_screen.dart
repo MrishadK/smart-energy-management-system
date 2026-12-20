@@ -10,6 +10,7 @@ import '../../data/providers/telemetry_provider.dart';
 import '../../domain/models/solar_telemetry.dart';
 import '../themes/app_theme.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hero_banner_card.dart';
 import '../widgets/liquid_battery_box.dart';
 
 class BatteryScreen extends ConsumerWidget {
@@ -88,6 +89,19 @@ class BatteryScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 16),
             ],
+
+            HeroBannerCard(
+              heroTag: 'hero_battery_card',
+              assetPath: 'assets/images/battery_hero.jpg',
+              eyebrow: '12V Storage Bank · 1350 VA Inverter',
+              title: hasBattery
+                  ? '${(soc * 100).round()}% · ${measuredV.toStringAsFixed(2)} V'
+                  : 'Battery Unavailable',
+              subtitle: battConfig.displayLabel,
+              badgeText: _flowLabel(flow),
+              accentColor: glowColor,
+            ),
+            const SizedBox(height: 12),
 
             _BatteryStatusStrip(state: telemetryState),
             const SizedBox(height: 14),

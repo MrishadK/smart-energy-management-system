@@ -15,9 +15,9 @@ class InsightsSettings {
   final double co2FactorKgPerKwh;
 
   const InsightsSettings({
-    this.currencySymbol = '\$',
-    this.tariffPerKwh = 0.20,
-    this.co2FactorKgPerKwh = 0.42,
+    this.currencySymbol = '₹',
+    this.tariffPerKwh = 6.75,
+    this.co2FactorKgPerKwh = 0.82,
   });
 
   /// Estimated cost of the given grid consumption.
@@ -46,6 +46,7 @@ class InsightsSettingsNotifier extends Notifier<InsightsSettings> {
   static const _kCurrency = 'insights_currency';
   static const _kTariff = 'insights_tariff';
   static const _kCo2 = 'insights_co2';
+  static const _kInrMigrated = 'insights_inr_default_v1';
 
   @override
   InsightsSettings build() {
@@ -55,10 +56,28 @@ class InsightsSettingsNotifier extends Notifier<InsightsSettings> {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
+    final migrated = prefs.getBool(_kInrMigrated) ?? false;
+    final storedCur = prefs.getString(_kCurrency);
+    final storedTariff = prefs.getDouble(_kTariff);
+    String cur;
+    double tariff;
+    if (!migrated && (storedCur == null || storedCur == '\$')) {
+      cur = '₹';
+      tariff = (storedTariff == null || storedTariff == 0.20)
+          ? 6.75
+          : storedTariff;
+      await prefs.setString(_kCurrency, cur);
+      await prefs.setDouble(_kTariff, tariff);
+      await prefs.setBool(_kInrMigrated, true);
+    } else {
+      cur = storedCur ?? '₹';
+      tariff = storedTariff ?? 6.75;
+      if (!migrated) await prefs.setBool(_kInrMigrated, true);
+    }
     state = InsightsSettings(
-      currencySymbol: prefs.getString(_kCurrency) ?? '\$',
-      tariffPerKwh: prefs.getDouble(_kTariff) ?? 0.20,
-      co2FactorKgPerKwh: prefs.getDouble(_kCo2) ?? 0.42,
+      currencySymbol: cur,
+      tariffPerKwh: tariff,
+      co2FactorKgPerKwh: prefs.getDouble(_kCo2) ?? 0.82,
     );
   }
 

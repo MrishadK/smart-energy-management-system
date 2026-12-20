@@ -5,9 +5,11 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
 import '../../data/providers/tariff_provider.dart';
+import '../../data/services/supabase_service.dart';
 import '../../domain/services/kseb_tariff_engine.dart';
 import '../themes/app_theme.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hero_banner_card.dart';
 import '../widgets/settings_scaffold.dart';
 
 class ElectricityBillScreen extends ConsumerStatefulWidget {
@@ -89,16 +91,18 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'Manual KSEB ToD Meter Readings',
-                      style: GoogleFonts.inter(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
+                    Expanded(
+                      child: Text(
+                        'Manual KSEB ToD Meter',
+                        style: GoogleFonts.inter(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 8),
                     TextButton(
                       onPressed: () {
                         setModal(() {
@@ -117,7 +121,7 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                           errText = null;
                         });
                       },
-                      child: const Text('Load Nov Bill Preset'),
+                      child: const Text('Load Nov Preset'),
                     ),
                   ],
                 ),
@@ -385,81 +389,89 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
     final todStatus = KsebTodPeriod.statusAt(nowUtc);
     final manualEval = settings.evaluateManualMeter();
 
-    // Separate telemetry energy vs manual KSEB readings cleanly
-    final double activeNl = _useManualReadingsInCalculator
+    // Separate Today's ToD energy (IST) vs Cycle-to-Date ToD energy vs Inverter Output
+    final bool useDirectGrid =
+        settings.pzemCircuitRole == PzemCircuitRole.gridInput;
+    final double activeCycleNl = _useManualReadingsInCalculator
         ? manualEval.nlKwh
-        : (settings.pzemCircuitRole == PzemCircuitRole.gridInput
-              ? (cycle?.acNlKwh ?? 0.0)
-              : (cycle?.ksebNlKwh ?? 0.0));
-    final double activeOp = _useManualReadingsInCalculator
+        : (useDirectGrid ? (cycle?.acNlKwh ?? 0.0) : (cycle?.ksebNlKwh ?? 0.0));
+    final double activeCycleOp = _useManualReadingsInCalculator
         ? manualEval.opKwh
-        : (settings.pzemCircuitRole == PzemCircuitRole.gridInput
-              ? (cycle?.acOpKwh ?? 0.0)
-              : (cycle?.ksebOpKwh ?? 0.0));
-    final double activePk = _useManualReadingsInCalculator
+        : (useDirectGrid ? (cycle?.acOpKwh ?? 0.0) : (cycle?.ksebOpKwh ?? 0.0));
+    final double activeCyclePk = _useManualReadingsInCalculator
         ? manualEval.pkKwh
-        : (settings.pzemCircuitRole == PzemCircuitRole.gridInput
-              ? (cycle?.acPkKwh ?? 0.0)
-              : (cycle?.ksebPkKwh ?? 0.0));
+        : (useDirectGrid ? (cycle?.acPkKwh ?? 0.0) : (cycle?.ksebPkKwh ?? 0.0));
 
-    final currentCalc = KsebTariffEngine.calculate(
-      nlUnits: activeNl,
-      opUnits: activeOp,
-      pkUnits: activePk,
-      schedule: settings.schedule,
+    final double todayNl = useDirectGrid
+        ? (cycle?.todayAcNlKwh ?? 0.0)
+        : (cycle?.todayKsebNlKwh ?? 0.0);
+    final double todayOp = useDirectGrid
+        ? (cycle?.todayAcOpKwh ?? 0.0)
+        : (cycle?.todayKsebOpKwh ?? 0.0);
+    final double todayPk = useDirectGrid
+        ? (cycle?.todayAcPkKwh ?? 0.0)
+        : (cycle?.todayKsebPkKwh ?? 0.0);
+
+    final prevBill = settings.latestPreviousBill;
+    final totalElapsedDays = cycle != null && cycle.totalDays > 0
+        ? cycle.totalDays
+        : DateTime.now()
+              .toUtc()
+              .add(KsebTodPeriod.istOffset)
+              .difference(settings.cycleStartDate)
+              .inDays
+              .clamp(1, 120);
+
+    final evaluation = KsebTariffEngine.evaluateCycleBilling(
       cycle: settings.billingCycle,
       phase: settings.connectionPhase,
+      schedule: settings.schedule,
+      measuredCycleNlUnits: activeCycleNl,
+      measuredCycleOpUnits: activeCycleOp,
+      measuredCyclePkUnits: activeCyclePk,
+      todayNlUnits: todayNl,
+      todayOpUnits: todayOp,
+      todayPkUnits: todayPk,
+      totalElapsedCycleDays: totalElapsedDays,
+      validObservedDays: cycle?.validTodDays ?? 0,
+      observedDayEquivalents: cycle?.observedDayEquivalents ?? 0.0,
+      missingOrLegacyDays:
+          (cycle?.missingDays ?? 0) + (cycle?.legacySummaryDays ?? 0),
+      usingManualMeter: _useManualReadingsInCalculator,
+      previousBill: prevBill,
       additionalChargesRs: settings.additionalChargesRs,
       arrearsRs: settings.arrearsRs,
       latePaymentInterestRs: settings.latePaymentInterestRs,
     );
 
-    final elapsedDays = cycle != null
-        ? (cycle.toIst.difference(cycle.fromIst).inHours / 24.0).clamp(
-            1.0,
-            120.0,
-          )
-        : 1.0;
-    final cycleTotalDays = settings.billingCycle.nominalDays.toDouble();
-    final remainingDays = (cycleTotalDays - elapsedDays).clamp(
-      0.0,
-      cycleTotalDays,
-    );
-    final projScale = !_useManualReadingsInCalculator && elapsedDays >= 1.0
-        ? (cycleTotalDays / elapsedDays).clamp(1.0, 60.0)
-        : 1.0;
-    final projectedCalc = KsebTariffEngine.calculate(
-      nlUnits: activeNl * projScale,
-      opUnits: activeOp * projScale,
-      pkUnits: activePk * projScale,
-      schedule: settings.schedule,
-      cycle: settings.billingCycle,
-      phase: settings.connectionPhase,
-      additionalChargesRs: settings.additionalChargesRs,
-      arrearsRs: settings.arrearsRs,
-    );
+    final todayCost = evaluation.todayCost;
+    final cycleFullOrProj = evaluation.fullCycleCalculation;
+    final projectedCalc = evaluation.projectedFinalBill;
+    final cycleTotalUnits = activeCycleNl + activeCycleOp + activeCyclePk;
 
-    final peakPct = currentCalc.totalUnits > 0
-        ? (currentCalc.pkUnits / currentCalc.totalUnits) * 100.0
+    final peakPct = cycleTotalUnits > 0
+        ? (activeCyclePk / cycleTotalUnits) * 100.0
         : 0.0;
     final shiftSavings = KsebTariffEngine.calculateShiftSavings(
-      nlUnits: activeNl,
-      opUnits: activeOp,
-      pkUnits: activePk,
-      shiftKwh: (activePk * 0.5).clamp(0.0, 20.0),
+      nlUnits: activeCycleNl,
+      opUnits: activeCycleOp,
+      pkUnits: activeCyclePk,
+      shiftKwh: (activeCyclePk * 0.5).clamp(0.0, 20.0),
       schedule: settings.schedule,
       cycle: settings.billingCycle,
       phase: settings.connectionPhase,
     );
-    final prevBill = settings.latestPreviousBill;
-    final dailyAvgKwh = currentCalc.totalUnits / elapsedDays;
-    final dailyAvgRs = currentCalc.finalBillAmountRs / elapsedDays;
+    final cycleTotalDays = settings.billingCycle.nominalDays;
+    final remainingDays = (cycleTotalDays - totalElapsedDays).clamp(
+      0,
+      cycleTotalDays,
+    );
 
     final mostExpensivePeriod =
-        currentCalc.pkEnergyChargeRs >= currentCalc.nlEnergyChargeRs &&
-            currentCalc.pkEnergyChargeRs >= currentCalc.opEnergyChargeRs
+        todayCost.pkEnergyChargeRs >= todayCost.nlEnergyChargeRs &&
+            todayCost.pkEnergyChargeRs >= todayCost.opEnergyChargeRs
         ? 'Peak (18:00–22:00 IST)'
-        : (currentCalc.nlEnergyChargeRs >= currentCalc.opEnergyChargeRs
+        : (todayCost.nlEnergyChargeRs >= todayCost.opEnergyChargeRs
               ? 'Normal (06:00–18:00 IST)'
               : 'Off-Peak (22:00–06:00 IST)');
 
@@ -468,6 +480,22 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
       subtitle:
           'Domestic LT-I · ${settings.connectionPhase.label} · ${settings.sanctionedLoadKw.toStringAsFixed(0)} kW · ${settings.billingCycle.label}',
       children: [
+        HeroBannerCard(
+          heroTag: 'hero_grid_card',
+          assetPath: 'assets/images/grid_hero.jpg',
+          eyebrow: 'KSEB Domestic LT-I · ToD Metering',
+          title: '${todStatus.period.code} · ${todStatus.period.label}',
+          subtitle:
+              '${settings.connectionPhase.label} · ${settings.sanctionedLoadKw.toStringAsFixed(0)} kW · Next in ${_fmtDuration(todStatus.remaining)}',
+          badgeText: '${(todStatus.period.defaultMultiplier * 100).round()}%',
+          accentColor: todStatus.period == KsebTodPeriod.peak
+              ? AppColors.warning
+              : todStatus.period == KsebTodPeriod.normal
+              ? AppColors.success
+              : AppColors.teal,
+        ),
+        const SizedBox(height: 12),
+
         // ─── Active Time-of-Day Tariff Banner ──────────────────
         GlowCard(
           glowColor: todStatus.period == KsebTodPeriod.peak
@@ -522,8 +550,8 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                   border: Border.all(color: AppColors.border),
                 ),
                 child: Text(
-                  currentCalc.rulingBaseRateRs != null
-                      ? '₹${(currentCalc.rulingBaseRateRs! * todStatus.period.defaultMultiplier).toStringAsFixed(2)}/u'
+                  todayCost.rulingBaseRateRs != null
+                      ? '₹${(todayCost.rulingBaseRateRs! * (todayCost.isTodApplied ? todStatus.period.defaultMultiplier : 1.0)).toStringAsFixed(2)}/u'
                       : 'Telescopic',
                   style: GoogleFonts.jetBrainsMono(
                     fontSize: 13,
@@ -615,7 +643,114 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
         ),
         const SizedBox(height: 12),
 
-        // ─── Bill Calculation Breakdown Card ─────────────────────
+        // ─── 1. TODAY'S RUNNING COST (Strictly Separated from Bimonthly Fixed Charges) ─
+        FlatCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'TODAY\'S RUNNING ENERGY COST',
+                          style: GoogleFonts.inter(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.1,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${todayCost.slabLabel} · ${todayCost.slabSourceLabel}',
+                          style: GoogleFonts.inter(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        '₹${todayCost.variableTotalRs.toStringAsFixed(2)}',
+                        style: GoogleFonts.jetBrainsMono(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.solar,
+                        ),
+                      ),
+                      Text(
+                        '${todayCost.totalUnits.toStringAsFixed(2)} kWh grid est.',
+                        style: GoogleFonts.jetBrainsMono(
+                          fontSize: 10.5,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _ZonePill(
+                      title: 'NL (06–18h)',
+                      units: '${todayCost.nlUnits.toStringAsFixed(2)} u',
+                      cost: '₹${todayCost.nlEnergyChargeRs.toStringAsFixed(2)}',
+                      color: AppColors.success,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ZonePill(
+                      title: 'OP (22–06h)',
+                      units: '${todayCost.opUnits.toStringAsFixed(2)} u',
+                      cost: '₹${todayCost.opEnergyChargeRs.toStringAsFixed(2)}',
+                      color: AppColors.teal,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ZonePill(
+                      title: 'PK (18–22h)',
+                      units: '${todayCost.pkUnits.toStringAsFixed(2)} u',
+                      cost: '₹${todayCost.pkEnergyChargeRs.toStringAsFixed(2)}',
+                      color: AppColors.warning,
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(height: 20),
+              _BillLine(
+                'Energy + Duty (${(settings.schedule.electricityDutyFraction * 100).round()}%) + Fuel',
+                '₹${todayCost.energyChargeRs.toStringAsFixed(2)} + ₹${todayCost.electricityDutyRs.toStringAsFixed(2)} + ₹${todayCost.fuelSurchargeRs.toStringAsFixed(2)}',
+              ),
+              _BillLine(
+                'Daily Fixed + Rent Share (1/${settings.billingCycle.nominalDays}th cycle)',
+                '+₹${(todayCost.proratedDailyFixedChargeRs + todayCost.proratedDailyMeterRentRs).toStringAsFixed(2)}/day (total ₹${todayCost.totalWithProratedFixedRs.toStringAsFixed(2)})',
+              ),
+              if (cycle != null &&
+                  !useDirectGrid &&
+                  cycle.todayInverterKwh > 0.01)
+                _BillLine(
+                  'Measured Inverter Output Today (<${ref.watch(gridVoltageThresholdProvider).round()}V)',
+                  '${cycle.todayInverterKwh.toStringAsFixed(2)} kWh (excl. from KSEB)',
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ─── 2. CURRENT BILLING-CYCLE BILL / COST-TO-DATE ─────────
         FlatCard(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -631,7 +766,7 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                         Text(
                           _useManualReadingsInCalculator
                               ? 'AUTHORITATIVE KSEB METER BILL'
-                              : 'ESTIMATED TELEMETRY BILL (${settings.pzemCircuitRole.label.toUpperCase()})',
+                              : 'BILLING CYCLE ACCRUED COST (TELEMETRY EST.)',
                           style: GoogleFonts.inter(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
@@ -641,7 +776,8 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          currentCalc.slabLabel,
+                          cycleFullOrProj?.slabLabel ??
+                              '${todayCost.slabLabel} (${todayCost.slabSourceLabel})',
                           style: GoogleFonts.inter(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
@@ -651,8 +787,9 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                       ],
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
-                    '₹${currentCalc.finalBillAmountRs.toStringAsFixed(0)}',
+                    '₹${(_useManualReadingsInCalculator ? (cycleFullOrProj?.finalBillAmountRs ?? 0) : evaluation.cycleToDateTotalRs).toStringAsFixed(0)}',
                     style: GoogleFonts.jetBrainsMono(
                       fontSize: 28,
                       fontWeight: FontWeight.w800,
@@ -667,9 +804,10 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                   Expanded(
                     child: _ZonePill(
                       title: 'NL (06–18h)',
-                      units: '${currentCalc.nlUnits.toStringAsFixed(1)} u',
-                      cost:
-                          '₹${currentCalc.nlEnergyChargeRs.toStringAsFixed(2)}',
+                      units: '${activeCycleNl.toStringAsFixed(1)} u',
+                      cost: cycleFullOrProj != null
+                          ? '₹${cycleFullOrProj.nlEnergyChargeRs.toStringAsFixed(2)}'
+                          : '₹${(activeCycleNl * todayCost.nlEffectiveRateRs).toStringAsFixed(2)}',
                       color: AppColors.success,
                     ),
                   ),
@@ -677,9 +815,10 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                   Expanded(
                     child: _ZonePill(
                       title: 'OP (22–06h)',
-                      units: '${currentCalc.opUnits.toStringAsFixed(1)} u',
-                      cost:
-                          '₹${currentCalc.opEnergyChargeRs.toStringAsFixed(2)}',
+                      units: '${activeCycleOp.toStringAsFixed(1)} u',
+                      cost: cycleFullOrProj != null
+                          ? '₹${cycleFullOrProj.opEnergyChargeRs.toStringAsFixed(2)}'
+                          : '₹${(activeCycleOp * todayCost.opEffectiveRateRs).toStringAsFixed(2)}',
                       color: AppColors.teal,
                     ),
                   ),
@@ -687,49 +826,70 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                   Expanded(
                     child: _ZonePill(
                       title: 'PK (18–22h)',
-                      units: '${currentCalc.pkUnits.toStringAsFixed(1)} u',
-                      cost:
-                          '₹${currentCalc.pkEnergyChargeRs.toStringAsFixed(2)}',
+                      units: '${activeCyclePk.toStringAsFixed(1)} u',
+                      cost: cycleFullOrProj != null
+                          ? '₹${cycleFullOrProj.pkEnergyChargeRs.toStringAsFixed(2)}'
+                          : '₹${(activeCyclePk * todayCost.pkEffectiveRateRs).toStringAsFixed(2)}',
                       color: AppColors.warning,
                     ),
                   ),
                 ],
               ),
               const Divider(height: 22),
-              _BillLine(
-                'Total Consumption (${currentCalc.monthlyAverageUnits.toStringAsFixed(1)} u/mo avg)',
-                '${currentCalc.totalUnits.toStringAsFixed(1)} kWh',
-              ),
-              _BillLine(
-                'Energy Charge',
-                '₹${currentCalc.energyChargeRs.toStringAsFixed(2)}',
-              ),
-              _BillLine(
-                'Electricity Duty (${(settings.schedule.electricityDutyFraction * 100).round()}%)',
-                '₹${currentCalc.electricityDutyRs.toStringAsFixed(2)}',
-              ),
-              _BillLine(
-                'Fuel Surcharge (₹${settings.schedule.fuelSurchargePerKwhRs.toStringAsFixed(2)}/u)',
-                '₹${currentCalc.fuelSurchargeRs.toStringAsFixed(2)}',
-              ),
-              _BillLine(
-                'Fixed Charge (${settings.connectionPhase.label})',
-                '₹${currentCalc.fixedChargeRs.toStringAsFixed(2)}',
-              ),
-              _BillLine(
-                'Meter Rent',
-                '₹${currentCalc.meterRentRs.toStringAsFixed(2)}',
-              ),
-              _BillLine(
-                'Round Off',
-                '${currentCalc.roundOffRs >= 0 ? '+' : ''}₹${currentCalc.roundOffRs.toStringAsFixed(2)}',
-              ),
-              if (currentCalc.latePaymentInterestRs > 0)
+              if (_useManualReadingsInCalculator &&
+                  cycleFullOrProj != null) ...[
                 _BillLine(
-                  'Total incl. Late Payment Interest',
-                  '₹${currentCalc.totalPayableIncludingInterestRs.toStringAsFixed(0)}',
-                  highlight: true,
+                  'Total Consumption (${cycleFullOrProj.monthlyAverageUnits.toStringAsFixed(1)} u/mo avg)',
+                  '${cycleFullOrProj.totalUnits.toStringAsFixed(1)} kWh',
                 ),
+                _BillLine(
+                  'Energy Charge',
+                  '₹${cycleFullOrProj.energyChargeRs.toStringAsFixed(2)}',
+                ),
+                _BillLine(
+                  'Electricity Duty (${(settings.schedule.electricityDutyFraction * 100).round()}%)',
+                  '₹${cycleFullOrProj.electricityDutyRs.toStringAsFixed(2)}',
+                ),
+                _BillLine(
+                  'Fuel Surcharge (₹${settings.schedule.fuelSurchargePerKwhRs.toStringAsFixed(2)}/u)',
+                  '₹${cycleFullOrProj.fuelSurchargeRs.toStringAsFixed(2)}',
+                ),
+                _BillLine(
+                  'Fixed Charge (${settings.connectionPhase.label})',
+                  '₹${cycleFullOrProj.fixedChargeRs.toStringAsFixed(2)}',
+                ),
+                _BillLine(
+                  'Meter Rent',
+                  '₹${cycleFullOrProj.meterRentRs.toStringAsFixed(2)}',
+                ),
+                _BillLine(
+                  'Round Off',
+                  '${cycleFullOrProj.roundOffRs >= 0 ? '+' : ''}₹${cycleFullOrProj.roundOffRs.toStringAsFixed(2)}',
+                ),
+                if (cycleFullOrProj.latePaymentInterestRs > 0)
+                  _BillLine(
+                    'Total incl. Late Payment Interest',
+                    '₹${cycleFullOrProj.totalPayableIncludingInterestRs.toStringAsFixed(0)}',
+                    highlight: true,
+                  ),
+              ] else ...[
+                _BillLine(
+                  'Measured Cycle Grid Energy (${cycle?.validTodDays ?? 0} of ${cycle?.totalDays ?? totalElapsedDays}d observed)',
+                  '${cycleTotalUnits.toStringAsFixed(2)} kWh',
+                ),
+                _BillLine(
+                  'Accrued Variable Energy + Duty + Fuel',
+                  '₹${evaluation.cycleAccruedEnergyAndTaxesRs.toStringAsFixed(2)}',
+                ),
+                _BillLine(
+                  'Prorated Fixed Charge + Rent ($totalElapsedDays/${settings.billingCycle.nominalDays} days)',
+                  '₹${evaluation.cycleProratedFixedAndRentRs.toStringAsFixed(2)}',
+                ),
+                _BillLine(
+                  'Measured Cycle Inverter Output (Excl.)',
+                  '${(cycle?.inverterTotalKwh ?? 0.0).toStringAsFixed(2)} kWh',
+                ),
+              ],
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
@@ -745,7 +905,9 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                     icon: const Icon(Icons.tune_rounded, size: 16),
                     label: const Text('Tariff Rates'),
                   ),
-                  if (_useManualReadingsInCalculator && manualEval.allValid)
+                  if (_useManualReadingsInCalculator &&
+                      manualEval.allValid &&
+                      cycleFullOrProj != null)
                     TextButton.icon(
                       onPressed: () async {
                         final rec = KsebBillRecord(
@@ -761,7 +923,7 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                           opCurr: settings.opCurrReading,
                           pkPrev: settings.pkPrevReading,
                           pkCurr: settings.pkCurrReading,
-                          totalAmountRs: currentCalc.finalBillAmountRs,
+                          totalAmountRs: cycleFullOrProj.finalBillAmountRs,
                           latePaymentInterestRs: settings.latePaymentInterestRs,
                         );
                         await ref
@@ -778,14 +940,14 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
         ),
         const SizedBox(height: 12),
 
-        // ─── Consumption Intelligence & Slab Crossing Warnings ────
+        // ─── 3. PROJECTED FINAL CYCLE BILL & CONSUMPTION INTELLIGENCE ─
         FlatCard(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'CONSUMPTION INTELLIGENCE & SAVINGS',
+                'PROJECTED FINAL BILL & INSIGHTS',
                 style: GoogleFonts.inter(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
@@ -794,35 +956,76 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
                 ),
               ),
               const SizedBox(height: 10),
+              if (evaluation.projectionStatus ==
+                  CycleProjectionStatus.insufficientData) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.warning.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AppColors.warning.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Insufficient Data for Reliable Cycle Projection',
+                        style: GoogleFonts.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.warning,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        evaluation.insufficientDataReason!,
+                        style: GoogleFonts.inter(
+                          fontSize: 11.5,
+                          color: AppColors.textSecondary,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ] else if (projectedCalc != null &&
+                  !_useManualReadingsInCalculator) ...[
+                _BillLine(
+                  'Projected Final Cycle Bill ($remainingDays d left)',
+                  '₹${projectedCalc.finalBillAmountRs.toStringAsFixed(0)} (${projectedCalc.totalUnits.toStringAsFixed(0)} u · ${projectedCalc.slabLabel})',
+                  highlight: true,
+                ),
+              ],
               _BillLine(
                 'Peak-hour Share (PK / Total)',
-                '${peakPct.toStringAsFixed(1)}% (${currentCalc.pkUnits.toStringAsFixed(1)} kWh)',
+                '${peakPct.toStringAsFixed(1)}% (${activeCyclePk.toStringAsFixed(1)} kWh)',
               ),
               _BillLine('Most Expensive Period', mostExpensivePeriod),
               _BillLine(
-                'Average Daily Usage / Cost',
-                '${dailyAvgKwh.toStringAsFixed(2)} kWh/day · ₹${dailyAvgRs.toStringAsFixed(0)}/day',
+                'Observed Daily Average Usage',
+                evaluation.observedDailyAvgKwh != null
+                    ? '${evaluation.observedDailyAvgKwh!.toStringAsFixed(2)} kWh/day'
+                    : 'Insufficient observed days',
               ),
-              if (!_useManualReadingsInCalculator)
-                _BillLine(
-                  'Projected Final Cycle Bill (${remainingDays.round()}d left)',
-                  '₹${projectedCalc.finalBillAmountRs.toStringAsFixed(0)} (${projectedCalc.totalUnits.toStringAsFixed(0)} u)',
-                ),
               if (prevBill != null)
                 _BillLine(
-                  'Vs Previous Bill (${prevBill.totalUnits.toStringAsFixed(0)} u / ₹${prevBill.totalAmountRs.toStringAsFixed(0)})',
-                  '${(currentCalc.finalBillAmountRs - prevBill.totalAmountRs) >= 0 ? '+' : ''}₹${(currentCalc.finalBillAmountRs - prevBill.totalAmountRs).toStringAsFixed(0)}',
+                  'Previous Reference Bill (${prevBill.totalUnits.toStringAsFixed(0)} u)',
+                  '₹${prevBill.totalAmountRs.toStringAsFixed(0)} (avg ₹${(prevBill.totalAmountRs / settings.billingCycle.nominalDays).toStringAsFixed(0)}/day)',
                 ),
               const Divider(height: 20),
               Text(
-                'Shifting ${(activePk * 0.5).clamp(0.0, 20.0).toStringAsFixed(1)} kWh from Peak (18–22h) to Normal/Off-Peak saves ~₹${shiftSavings.toNormalRs.toStringAsFixed(2)} (to Normal) or ~₹${shiftSavings.toOffPeakRs.toStringAsFixed(2)} (to Off-Peak) under your current slab.',
+                'Shifting ${(activeCyclePk * 0.5).clamp(0.0, 20.0).toStringAsFixed(1)} kWh from Peak (18–22h) to Normal/Off-Peak saves ~₹${shiftSavings.toNormalRs.toStringAsFixed(2)} (to Normal) or ~₹${shiftSavings.toOffPeakRs.toStringAsFixed(2)} (to Off-Peak) under your current slab.',
                 style: GoogleFonts.inter(
                   fontSize: 12,
                   color: AppColors.textSecondary,
                   height: 1.4,
                 ),
               ),
-              if (projectedCalc.cliffProximity.isNotEmpty) ...[
+              if (projectedCalc != null &&
+                  projectedCalc.cliffProximity.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 for (final cliff in projectedCalc.cliffProximity.take(1))
                   Container(
@@ -869,17 +1072,20 @@ class _ElectricityBillScreenState extends ConsumerState<ElectricityBillScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'RECORDED KSEB BILL HISTORY',
-                    style: GoogleFonts.inter(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.2,
-                      color: AppColors.textMuted,
+                  Expanded(
+                    child: Text(
+                      'RECORDED KSEB BILL HISTORY',
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.1,
+                        color: AppColors.textMuted,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   InkWell(
                     onTap: () =>
                         setState(() => _showTariffEditor = !_showTariffEditor),

@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -6,15 +6,19 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../domain/models/solar_telemetry.dart';
 import '../themes/app_theme.dart';
 
-/// Signature "energy flow" visual (Tesla/Enphase style): a central home hub with
-/// Solar, Battery and Grid nodes. Animated dots travel along a connector when
-/// power is flowing on that edge, and their direction follows the real telemetry
-/// (solar producing, battery charging/discharging, grid supplying the AC load).
+/// Photorealistic dark-mode isometric home energy scene backed by
+/// `assets/images/home_scene.jpg` with animated glowing power streams pinned
+/// directly over the solar roof, wall battery, utility pole, and living room.
 class EnergyFlowCard extends StatefulWidget {
   final SolarTelemetry telemetry;
   final BatteryTrend batteryTrend;
   final double soc;
   final double ksebThreshold;
+  final List<SolarTelemetry>? recentHistory;
+  final VoidCallback? onTapSolar;
+  final VoidCallback? onTapBattery;
+  final VoidCallback? onTapGrid;
+  final VoidCallback? onTapHome;
 
   const EnergyFlowCard({
     super.key,
@@ -22,6 +26,11 @@ class EnergyFlowCard extends StatefulWidget {
     required this.batteryTrend,
     required this.soc,
     this.ksebThreshold = SolarTelemetry.defaultKsebVoltageThreshold,
+    this.recentHistory,
+    this.onTapSolar,
+    this.onTapBattery,
+    this.onTapGrid,
+    this.onTapHome,
   });
 
   @override
@@ -37,7 +46,7 @@ class _EnergyFlowCardState extends State<EnergyFlowCard>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2400),
+      duration: const Duration(milliseconds: 2200),
     )..repeat();
   }
 
@@ -50,400 +59,408 @@ class _EnergyFlowCardState extends State<EnergyFlowCard>
   @override
   Widget build(BuildContext context) {
     final t = widget.telemetry;
-    final acMode = t.acSourceMode(widget.ksebThreshold);
-    final acAssess = t.assessAcSource(widget.ksebThreshold);
+    final acEval = t.evaluateAcSource(
+      widget.ksebThreshold,
+      widget.recentHistory,
+    );
+    final acMode = acEval.mode;
+    final acAssess = acEval.assessment;
+    final acPresent =
+        t.gridValid == true && t.gridAvailable && t.gridVoltage > 5.0;
     final solarMeasured = t.hasSolarVoltage && t.hasSolarCurrent;
     final solarActive = solarMeasured && t.displaySolarPower > 1;
     final gridActive =
-        acAssess == AcSourceAssessment.ksebLikely && t.gridPower > 1;
+        acPresent && acMode == AcSourceMode.ksebGrid && t.gridPower > 1;
     final inverterActive =
-        acAssess == AcSourceAssessment.inverterLikely && t.gridPower > 1;
+        acPresent && acMode == AcSourceMode.inverter && t.gridPower > 1;
     final batteryCharging = widget.batteryTrend == BatteryTrend.charging;
     final batteryDischarging =
         widget.batteryTrend == BatteryTrend.discharging ||
         (inverterActive && !solarActive);
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
-      decoration: BoxDecoration(
-        gradient: AppColors.heroGradient,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: AppColors.border),
-        boxShadow: AppColors.cardShadow,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(24),
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF0C0C0E),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          boxShadow: AppColors.cardShadow,
+        ),
+        child: AspectRatio(
+          aspectRatio: 4 / 3,
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              Container(
-                padding: const EdgeInsets.all(6),
+              // ── Photorealistic Isometric Home Scene ──────────
+              Image.asset(
+                'assets/images/home_scene.jpg',
+                fit: BoxFit.cover,
+                cacheWidth: 1080,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, __, ___) =>
+                    const ColoredBox(color: Color(0xFF0C0C0E)),
+              ),
+
+              // Subtle top/bottom vignette so floating glass pills pop crisply
+              DecoratedBox(
                 decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(
-                  Icons.auto_awesome,
-                  color: AppColors.primary,
-                  size: 14,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'ENERGY FLOW',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  letterSpacing: 2.0,
-                  color: AppColors.textMuted,
-                  fontWeight: FontWeight.w600,
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      const Color(0xFF0C0C0E).withValues(alpha: 0.50),
+                      Colors.transparent,
+                      Colors.transparent,
+                      const Color(0xFF0C0C0E).withValues(alpha: 0.65),
+                    ],
+                    stops: const [0.0, 0.24, 0.72, 1.0],
+                  ),
                 ),
               ),
-              const Spacer(),
-              _LivePill(
-                active:
-                    solarActive ||
-                    gridActive ||
-                    inverterActive ||
-                    batteryDischarging,
+
+              // ── Animated Glowing Energy Streams ──────────────
+              IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _controller,
+                  builder: (context, _) => CustomPaint(
+                    painter: _IsometricFlowPainter(
+                      progress: _controller.value,
+                      solarActive: solarActive,
+                      gridActive: gridActive,
+                      inverterActive: inverterActive,
+                      batteryCharging: batteryCharging,
+                      batteryDischarging: batteryDischarging,
+                    ),
+                  ),
+                ),
+              ),
+
+              // ── Subtle Top Header Label ──────────────────────
+              Positioned(
+                top: 12,
+                left: 12,
+                child: _NodePill(
+                  icon: solarActive
+                      ? Icons.wb_sunny_rounded
+                      : Icons.nights_stay_rounded,
+                  color: solarMeasured
+                      ? AppColors.solar
+                      : const Color(0xFF9CA3AF),
+                  label: 'SOLAR',
+                  value: solarMeasured
+                      ? '${t.displaySolarPower.toStringAsFixed(0)} W'
+                      : 'Unavail.',
+                  active: solarActive,
+                  onTap: widget.onTapSolar,
+                ),
+              ),
+
+              Positioned(
+                top: 12,
+                right: 12,
+                child: _NodePill(
+                  icon: Icons.electrical_services_rounded,
+                  color: gridActive ? AppColors.grid : const Color(0xFF9CA3AF),
+                  label: acMode == AcSourceMode.ksebGrid
+                      ? 'KSEB LIKELY'
+                      : (acMode == AcSourceMode.inverter ? 'KSEB OFF' : 'GRID'),
+                  value: acPresent && acMode == AcSourceMode.ksebGrid
+                      ? '${t.gridPower.toStringAsFixed(0)} W'
+                      : '0 W',
+                  active: gridActive,
+                  onTap: widget.onTapGrid,
+                ),
+              ),
+
+              Positioned(
+                bottom: 12,
+                left: 12,
+                child: _NodePill(
+                  icon: batteryCharging
+                      ? Icons.battery_charging_full_rounded
+                      : Icons.battery_std_rounded,
+                  color: t.batteryVoltageValid
+                      ? (widget.soc > 0.30
+                            ? AppColors.batteryCharge
+                            : AppColors.warning)
+                      : const Color(0xFF9CA3AF),
+                  label: batteryCharging
+                      ? 'CHARGING'
+                      : batteryDischarging
+                      ? 'DISCHARGING'
+                      : 'BATTERY',
+                  value: t.batteryVoltageValid
+                      ? '${(widget.soc * 100).round()}% · ${t.batteryVoltage.toStringAsFixed(1)}V'
+                      : 'Unavail.',
+                  active: batteryCharging || batteryDischarging,
+                  onTap: widget.onTapBattery,
+                ),
+              ),
+
+              Positioned(
+                bottom: 12,
+                right: 12,
+                child: _NodePill(
+                  icon: inverterActive
+                      ? Icons.bolt_rounded
+                      : Icons.home_rounded,
+                  color: inverterActive
+                      ? AppColors.teal
+                      : (acPresent
+                            ? AppColors.primary
+                            : const Color(0xFF9CA3AF)),
+                  label: acAssess == AcSourceAssessment.off
+                      ? 'HOME OFF'
+                      : 'HOME LOAD',
+                  value: t.gridValid == false
+                      ? 'Unavail.'
+                      : acPresent
+                      ? '${t.gridPower.toStringAsFixed(0)} W'
+                      : '0 W',
+                  active: acPresent && t.gridPower > 1,
+                  onTap: widget.onTapHome,
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          AspectRatio(
-            aspectRatio: 1.15,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final size = Size(constraints.maxWidth, constraints.maxHeight);
-                return Stack(
-                  children: [
-                    // Animated connectors behind the nodes.
-                    Positioned.fill(
-                      child: AnimatedBuilder(
-                        animation: _controller,
-                        builder: (context, _) => CustomPaint(
-                          painter: _FlowPainter(
-                            progress: _controller.value,
-                            solarActive: solarActive,
-                            gridActive: gridActive,
-                            batteryCharging: batteryCharging,
-                            batteryDischarging: batteryDischarging,
-                          ),
-                        ),
-                      ),
-                    ),
-                    // Nodes — use honest sensor validity & inferred source labels.
-                    _node(
-                      size,
-                      _kSolar,
-                      icon: solarActive
-                          ? Icons.wb_sunny_rounded
-                          : Icons.nights_stay_rounded,
-                      color: solarMeasured
-                          ? AppColors.solar
-                          : AppColors.textMuted,
-                      label: 'Solar',
-                      value: solarMeasured
-                          ? '${t.displaySolarPower.toStringAsFixed(0)} W'
-                          : 'Unavail.',
-                      active: solarActive,
-                    ),
-                    _node(
-                      size,
-                      _kHome,
-                      icon: Icons.home_rounded,
-                      color: AppColors.primary,
-                      label: acAssess == AcSourceAssessment.off
-                          ? 'Home (Off)'
-                          : acAssess.label,
-                      value: t.gridValid == false
-                          ? 'Unavail.'
-                          : t.gridAvailable
-                          ? '${t.gridPower.toStringAsFixed(0)} W'
-                          : '0 W',
-                      active:
-                          gridActive ||
-                          inverterActive ||
-                          solarActive ||
-                          batteryDischarging,
-                      big: true,
-                    ),
-                    _node(
-                      size,
-                      _kBattery,
-                      icon: batteryCharging
-                          ? Icons.battery_charging_full_rounded
-                          : Icons.battery_std_rounded,
-                      color: t.batteryVoltageValid
-                          ? (widget.soc > 0.3
-                                ? AppColors.batteryCharge
-                                : AppColors.warning)
-                          : AppColors.textMuted,
-                      label: batteryCharging
-                          ? 'Charging'
-                          : batteryDischarging
-                          ? 'Discharging'
-                          : 'Standby',
-                      value: t.batteryVoltageValid
-                          ? '${(widget.soc * 100).toStringAsFixed(0)}%'
-                          : 'Unavail.',
-                      active: batteryCharging || batteryDischarging,
-                    ),
-                    _node(
-                      size,
-                      _kGrid,
-                      icon: Icons.electrical_services_rounded,
-                      color: AppColors.grid,
-                      label: acAssess == AcSourceAssessment.ksebLikely
-                          ? 'KSEB likely'
-                          : (acAssess == AcSourceAssessment.inverterLikely
-                                ? 'Inv. likely'
-                                : acAssess.label),
-                      value: acMode == AcSourceMode.ksebGrid
-                          ? '${t.gridPower.toStringAsFixed(0)} W'
-                          : '0 W',
-                      active: gridActive,
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // Fractional anchor points (x, y) within the diagram.
-  static const _kSolar = Offset(0.5, 0.12);
-  static const _kHome = Offset(0.5, 0.5);
-  static const _kBattery = Offset(0.16, 0.86);
-  static const _kGrid = Offset(0.84, 0.86);
-
-  Widget _node(
-    Size size,
-    Offset anchor, {
-    required IconData icon,
-    required Color color,
-    required String label,
-    required String value,
-    required bool active,
-    bool big = false,
-  }) {
-    final diameter = big ? 72.0 : 58.0;
-    final left = anchor.dx * size.width - diameter / 2;
-    final top = anchor.dy * size.height - diameter / 2;
-
-    return Positioned(
-      left: left,
-      top: top - (big ? 0 : 6),
-      child: SizedBox(
-        width: math.max(diameter, 76),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: diameter,
-              height: diameter,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: active
-                    ? LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          color.withValues(
-                            alpha: AppColors.isDark ? 0.22 : 0.15,
-                          ),
-                          color.withValues(
-                            alpha: AppColors.isDark ? 0.10 : 0.06,
-                          ),
-                        ],
-                      )
-                    : null,
-                color: active ? null : AppColors.secondarySurface,
-                border: Border.all(
-                  color: active
-                      ? color.withValues(alpha: AppColors.isDark ? 0.65 : 0.45)
-                      : AppColors.border,
-                  width: active ? 2.0 : 1,
-                ),
-                boxShadow: active
-                    ? [
-                        BoxShadow(
-                          color: color.withValues(
-                            alpha: AppColors.isDark ? 0.30 : 0.12,
-                          ),
-                          blurRadius: 20,
-                          spreadRadius: 2,
-                        ),
-                      ]
-                    : [],
-              ),
-              child: Icon(
-                icon,
-                color: active ? color : AppColors.textMuted,
-                size: big ? 30 : 24,
-              ),
-            ),
-            const SizedBox(height: 5),
-            Text(
-              value,
-              style: GoogleFonts.jetBrainsMono(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.inter(
-                fontSize: 10,
-                color: AppColors.textMuted,
-              ),
-            ),
-          ],
         ),
       ),
     );
   }
 }
 
-class _LivePill extends StatelessWidget {
+class _NodePill extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String label;
+  final String value;
   final bool active;
-  const _LivePill({required this.active});
+  final VoidCallback? onTap;
+
+  const _NodePill({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.value,
+    required this.active,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? AppColors.success : AppColors.textMuted;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.2), width: 0.5),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-              boxShadow: active
-                  ? [
-                      BoxShadow(
-                        color: color.withValues(alpha: 0.5),
-                        blurRadius: 4,
+              color: const Color(0xFF101014).withValues(alpha: 0.76),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: active
+                    ? color.withValues(alpha: 0.45)
+                    : Colors.white.withValues(alpha: 0.12),
+                width: 1,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: active ? 0.22 : 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(icon, size: 14, color: color),
+                ),
+                const SizedBox(width: 7),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: GoogleFonts.inter(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.8,
+                        color: Colors.white.withValues(alpha: 0.62),
                       ),
-                    ]
-                  : [],
+                    ),
+                    Text(
+                      value,
+                      style: GoogleFonts.jetBrainsMono(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 5),
-          Text(
-            active ? 'Active' : 'Idle',
-            style: GoogleFonts.inter(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              color: color,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _FlowPainter extends CustomPainter {
+class _IsometricFlowPainter extends CustomPainter {
   final double progress;
   final bool solarActive;
   final bool gridActive;
+  final bool inverterActive;
   final bool batteryCharging;
   final bool batteryDischarging;
 
-  _FlowPainter({
+  // Measured directly against `assets/images/home_scene.jpg` (4:3 framing).
+  static const _solar = Offset(0.55, 0.35);
+  static const _solarLeft = Offset(0.46, 0.42);
+  static const _home = Offset(0.54, 0.59);
+  static const _homeRight = Offset(0.62, 0.57);
+  static const _battery = Offset(0.40, 0.65);
+  static const _grid = Offset(0.80, 0.52);
+
+  _IsometricFlowPainter({
     required this.progress,
     required this.solarActive,
     required this.gridActive,
+    required this.inverterActive,
     required this.batteryCharging,
     required this.batteryDischarging,
   });
 
-  Offset _p(Offset anchor, Size size) =>
-      Offset(anchor.dx * size.width, anchor.dy * size.height);
+  Offset _p(Offset n, Size s) => Offset(n.dx * s.width, n.dy * s.height);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final home = _p(_EnergyFlowCardState._kHome, size);
-    final solar = _p(_EnergyFlowCardState._kSolar, size);
-    final battery = _p(_EnergyFlowCardState._kBattery, size);
-    final grid = _p(_EnergyFlowCardState._kGrid, size);
+    final solar = _p(_solar, size);
+    final solarLeft = _p(_solarLeft, size);
+    final home = _p(_home, size);
+    final homeRight = _p(_homeRight, size);
+    final battery = _p(_battery, size);
+    final grid = _p(_grid, size);
 
-    // Base (inactive) connectors — dashed look via low-opacity lines.
-    final base = Paint()
-      ..color = AppColors.border.withValues(
-        alpha: AppColors.isDark ? 0.25 : 0.35,
-      )
-      ..strokeWidth = 1.5
-      ..style = PaintingStyle.stroke;
-    canvas.drawLine(solar, home, base);
-    canvas.drawLine(battery, home, base);
-    canvas.drawLine(grid, home, base);
-
-    // Active edges with travelling dots.
-    if (solarActive) {
-      _drawFlow(canvas, solar, home, AppColors.solar);
-    }
+    // Subtle ambient node glows directly on physical hardware elements
+    if (solarActive) _drawNodeHalo(canvas, solar, AppColors.solar, 34);
     if (batteryCharging) {
-      _drawFlow(canvas, home, battery, AppColors.batteryCharge);
+      _drawNodeHalo(canvas, battery, AppColors.batteryCharge, 26);
     } else if (batteryDischarging) {
-      _drawFlow(canvas, battery, home, AppColors.batteryDischarge);
+      _drawNodeHalo(canvas, battery, AppColors.warning, 26);
     }
+    if (gridActive) _drawNodeHalo(canvas, grid, AppColors.grid, 28);
+    if (inverterActive) _drawNodeHalo(canvas, home, AppColors.teal, 30);
+
+    // Off-grid MPPT topology:
+    // 1. Solar panels -> Ashapower NOVA-40 MPPT -> Battery bank (DC), never straight to Home AC.
+    if (solarActive) {
+      final path = Path()
+        ..moveTo(solarLeft.dx, solarLeft.dy)
+        ..quadraticBezierTo(
+          battery.dx - 12,
+          (solarLeft.dy + battery.dy) / 2,
+          battery.dx,
+          battery.dy,
+        );
+      _drawStream(canvas, path, AppColors.solar);
+    }
+
+    // 2. Battery -> Inverter (DC->AC) -> Home load when on inverter backup or discharging,
+    //    or Home -> Battery only when KSEB mains charger charges with zero solar.
+    if (inverterActive || batteryDischarging) {
+      final path = Path()
+        ..moveTo(battery.dx, battery.dy)
+        ..quadraticBezierTo(
+          (home.dx + battery.dx) / 2,
+          battery.dy - 8,
+          home.dx,
+          home.dy,
+        );
+      _drawStream(
+        canvas,
+        path,
+        inverterActive ? AppColors.teal : AppColors.batteryDischarge,
+      );
+    } else if (!solarActive && gridActive && batteryCharging) {
+      final path = Path()
+        ..moveTo(home.dx, home.dy)
+        ..quadraticBezierTo(
+          (home.dx + battery.dx) / 2,
+          battery.dy + 10,
+          battery.dx,
+          battery.dy,
+        );
+      _drawStream(canvas, path, AppColors.batteryCharge);
+    }
+
     if (gridActive) {
-      _drawFlow(canvas, grid, home, AppColors.grid);
+      final path = Path()
+        ..moveTo(grid.dx, grid.dy)
+        ..quadraticBezierTo(
+          (grid.dx + homeRight.dx) / 2,
+          grid.dy - 14,
+          homeRight.dx,
+          homeRight.dy,
+        );
+      _drawStream(canvas, path, AppColors.grid);
     }
   }
 
-  void _drawFlow(Canvas canvas, Offset from, Offset to, Color color) {
-    // Path connector line
-    final line = Paint()
-      ..color = color.withValues(alpha: AppColors.isDark ? 0.40 : 0.50)
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke;
-    canvas.drawLine(from, to, line);
+  void _drawNodeHalo(Canvas canvas, Offset center, Color color, double radius) {
+    final paint = Paint()
+      ..shader = RadialGradient(
+        colors: [color.withValues(alpha: 0.36), color.withValues(alpha: 0.0)],
+      ).createShader(Rect.fromCircle(center: center, radius: radius));
+    canvas.drawCircle(center, radius, paint);
+  }
 
-    // Glowing halo path underneath
-    final glowLine = Paint()
-      ..color = color.withValues(alpha: AppColors.isDark ? 0.12 : 0.06)
-      ..strokeWidth = 8.0
-      ..style = PaintingStyle.stroke;
-    canvas.drawLine(from, to, glowLine);
+  void _drawStream(Canvas canvas, Path path, Color color) {
+    final glow = Paint()
+      ..color = color.withValues(alpha: 0.22)
+      ..strokeWidth = 7.0
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+    canvas.drawPath(path, glow);
 
-    final dot = Paint()..color = color;
-    // Glowing outline dot paint
+    final base = Paint()
+      ..color = color.withValues(alpha: 0.58)
+      ..strokeWidth = 2.2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(path, base);
+
     final dotGlow = Paint()
-      ..color = color.withValues(alpha: 0.35)
+      ..color = color.withValues(alpha: 0.55)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+    final dot = Paint()..color = Colors.white;
 
-    for (int i = 0; i < 3; i++) {
-      final tt = (progress + i / 3.0) % 1.0;
-      final pos = Offset.lerp(from, to, tt)!;
-      // Draw glowing outline first
-      canvas.drawCircle(pos, 5.5, dotGlow);
-      // Draw solid inner dot
-      canvas.drawCircle(pos, 3.0, dot);
+    for (final metric in path.computeMetrics()) {
+      for (var i = 0; i < 3; i++) {
+        final t = (progress + i / 3.0) % 1.0;
+        final tangent = metric.getTangentForOffset(metric.length * t);
+        if (tangent != null) {
+          canvas.drawCircle(tangent.position, 5.2, dotGlow);
+          canvas.drawCircle(tangent.position, 2.3, dot);
+        }
+      }
     }
   }
 
   @override
-  bool shouldRepaint(covariant _FlowPainter old) =>
+  bool shouldRepaint(covariant _IsometricFlowPainter old) =>
       old.progress != progress ||
       old.solarActive != solarActive ||
       old.gridActive != gridActive ||
+      old.inverterActive != inverterActive ||
       old.batteryCharging != batteryCharging ||
       old.batteryDischarging != batteryDischarging;
 }
