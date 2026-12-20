@@ -583,25 +583,24 @@ class _SystemHealthScreenState extends ConsumerState<SystemHealthScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  _header(Icons.shield_outlined, 'SYSTEM RELIABILITY HISTORY'),
-                  SegmentedButton<int>(
-                    style: SegmentedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      textStyle: GoogleFonts.inter(fontSize: 10.5),
-                    ),
-                    segments: const [
-                      ButtonSegment(value: 1, label: Text('24h')),
-                      ButtonSegment(value: 7, label: Text('7d')),
-                      ButtonSegment(value: 30, label: Text('30d')),
-                    ],
-                    selected: {_reliabilityDays},
-                    onSelectionChanged: (s) =>
-                        setState(() => _reliabilityDays = s.first),
+              _header(Icons.shield_outlined, 'SYSTEM RELIABILITY HISTORY'),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<int>(
+                  style: SegmentedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    textStyle: GoogleFonts.inter(fontSize: 11),
                   ),
-                ],
+                  segments: const [
+                    ButtonSegment(value: 1, label: Text('24h')),
+                    ButtonSegment(value: 7, label: Text('7d')),
+                    ButtonSegment(value: 30, label: Text('30d')),
+                  ],
+                  selected: {_reliabilityDays},
+                  onSelectionChanged: (s) =>
+                      setState(() => _reliabilityDays = s.first),
+                ),
               ),
               const SizedBox(height: 12),
               reliabilityAsync.when(
