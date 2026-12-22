@@ -37,6 +37,8 @@ Residential solar and battery installations often expose limited historical info
 - Support remote configuration and controlled relay operations.
 - Improve visibility into energy usage, battery behaviour and sensor reliability.
 - Support maintainable firmware updates and future intelligent energy-management features.
+### Screenshot 
+<img width="1080" height="2400" alt="flutter_02" src="https://github.com/user-attachments/assets/89ddf5f3-319d-46d5-9d18-312622b04f2e" />
 
 ## Features
 
