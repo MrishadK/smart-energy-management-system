@@ -39,7 +39,7 @@ Residential solar and battery installations often expose limited historical info
 - Support maintainable firmware updates and future intelligent energy-management features.
 
 ### Screenshot 
-<img width="720" height="720" alt="WhatsApp Image 2026-12-20 at 12 21 00 PM" src="https://github.com/user-attachments/assets/52294e89-b476-4347-9b2b-d2978c23c9f8" />
+<img width="360" height="720" alt="WhatsApp Image 2026-12-20 at 12 21 00 PM" src="https://github.com/user-attachments/assets/52294e89-b476-4347-9b2b-d2978c23c9f8" />
 
 ## Features
 
