@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
 import '../../data/providers/telemetry_provider.dart';
+import '../../data/services/home_ble_service.dart';
 import '../../data/services/sun_tracking_service.dart';
 import '../themes/app_theme.dart';
 
@@ -102,6 +103,49 @@ class AmbientSkyHeader extends StatelessWidget {
     final cloudPct = sun.cloudCoverPct;
     final ghi = sun.shortwaveRadiationWm2;
 
+    final bleHealth = state.systemHealth.ble;
+    final String bleLabel;
+    final IconData bleIcon;
+    final Color bleColor;
+    if (state.isUsingBle) {
+      bleLabel = 'Live';
+      bleIcon = Icons.bluetooth_connected_rounded;
+      bleColor = AppColors.teal;
+    } else if (!state.bluetoothEnabled) {
+      bleLabel = 'BLE';
+      bleIcon = Icons.bluetooth_rounded;
+      bleColor = AppColors.textMuted;
+    } else {
+      switch (bleHealth.status) {
+        case BleLinkStatus.adapterOff:
+          bleLabel = 'Off';
+          bleIcon = Icons.bluetooth_disabled_rounded;
+          bleColor = AppColors.warning;
+        case BleLinkStatus.permissionDenied:
+          bleLabel = 'Perm';
+          bleIcon = Icons.bluetooth_disabled_rounded;
+          bleColor = AppColors.error;
+        case BleLinkStatus.connecting:
+          bleLabel = 'Link';
+          bleIcon = Icons.bluetooth_searching_rounded;
+          bleColor = AppColors.primary;
+        case BleLinkStatus.connected:
+          bleLabel = 'Wait';
+          bleIcon = Icons.bluetooth_connected_rounded;
+          bleColor = AppColors.warning;
+        case BleLinkStatus.backoffWaiting:
+        case BleLinkStatus.disconnected:
+          bleLabel = 'Retry';
+          bleIcon = Icons.bluetooth_searching_rounded;
+          bleColor = AppColors.warning;
+        case BleLinkStatus.scanning:
+        case BleLinkStatus.disabled:
+          bleLabel = 'Scan';
+          bleIcon = Icons.bluetooth_searching_rounded;
+          bleColor = AppColors.primary;
+      }
+    }
+
     return Container(
       padding: const EdgeInsets.fromLTRB(13, 10, 13, 10),
       decoration: BoxDecoration(
@@ -165,45 +209,27 @@ class AmbientSkyHeader extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: state.bluetoothEnabled
-                        ? (state.isUsingBle
-                              ? AppColors.teal.withValues(alpha: 0.18)
-                              : AppColors.primary.withValues(alpha: 0.14))
+                        ? bleColor.withValues(alpha: 0.16)
                         : AppColors.secondarySurface,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
                       color: state.bluetoothEnabled
-                          ? (state.isUsingBle
-                                ? AppColors.teal.withValues(alpha: 0.45)
-                                : AppColors.primary.withValues(alpha: 0.35))
+                          ? bleColor.withValues(alpha: 0.42)
                           : AppColors.border,
                     ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        state.isUsingBle
-                            ? Icons.bluetooth_connected_rounded
-                            : (state.bluetoothEnabled
-                                  ? Icons.bluetooth_searching_rounded
-                                  : Icons.bluetooth_rounded),
-                        size: 13,
-                        color: state.isUsingBle
-                            ? AppColors.teal
-                            : (state.bluetoothEnabled
-                                  ? AppColors.primary
-                                  : AppColors.textMuted),
-                      ),
+                      Icon(bleIcon, size: 13, color: bleColor),
                       const SizedBox(width: 4),
                       Text(
-                        state.isUsingBle
-                            ? 'BLE'
-                            : (state.bluetoothEnabled ? 'Scan' : 'BLE'),
+                        bleLabel,
                         style: GoogleFonts.inter(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
-                          color: state.isUsingBle
-                              ? AppColors.teal
+                          color: state.bluetoothEnabled
+                              ? bleColor
                               : AppColors.textPrimary,
                         ),
                       ),
@@ -289,6 +315,29 @@ class AmbientSkyHeader extends StatelessWidget {
               ],
             ),
           ),
+          if (state.bluetoothEnabled &&
+              !state.isUsingBle &&
+              (bleHealth.message?.isNotEmpty ?? false)) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(bleIcon, size: 11, color: bleColor),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    bleHealth.message!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 9.5,
+                      color: bleColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

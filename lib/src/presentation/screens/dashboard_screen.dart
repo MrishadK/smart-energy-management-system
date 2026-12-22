@@ -87,7 +87,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         onToggleBluetooth: () {
           HapticFeedback.selectionClick();
           final enabled = ref.read(bleEnabledProvider);
-          if (enabled && telemetryState.bluetoothError) {
+          final bleStatus = ref.read(bleHealthProvider).status;
+          final shouldRetry =
+              enabled &&
+              (telemetryState.bluetoothError ||
+                  bleStatus == BleLinkStatus.backoffWaiting ||
+                  bleStatus == BleLinkStatus.permissionDenied ||
+                  bleStatus == BleLinkStatus.disconnected);
+          if (shouldRetry) {
             ref.invalidate(homeBleProvider);
           } else {
             ref.read(bleEnabledProvider.notifier).toggle();

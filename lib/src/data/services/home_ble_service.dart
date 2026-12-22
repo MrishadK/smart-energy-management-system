@@ -170,6 +170,7 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
   int backoffAttempt = 0;
   int reconnectCount = 0;
   int directConnectFailures = 0;
+  DateTime? lastPacketAt;
   final decoder = HomeBleDecoder();
 
   void setHealth(BleLinkStatus status, {String? deviceId, String? message}) {
@@ -181,10 +182,25 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
         reconnectCount: reconnectCount,
         packetsDecoded: decoder.decodedPackets,
         packetsDropped: decoder.droppedPackets,
-        lastPacketAt: decoder.decodedPackets > 0 ? DateTime.now() : null,
+        lastPacketAt: lastPacketAt,
         message: message,
       ),
     );
+  }
+
+  bool isKeravoltDevice(BluetoothDevice device, {AdvertisementData? adv}) {
+    final matchesUuid =
+        adv?.serviceUuids.any(
+          (u) => u.toString().toLowerCase() == homeServiceUuid,
+        ) ??
+        false;
+    final advName = (adv?.advName ?? '').trim().toLowerCase();
+    final platformName = device.platformName.trim().toLowerCase();
+    return matchesUuid ||
+        advName == 'keravolt_gateway' ||
+        advName.contains('keravolt') ||
+        platformName == 'keravolt_gateway' ||
+        platformName.contains('keravolt');
   }
 
   Future<void> teardownConnection() async {
@@ -268,12 +284,45 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
           if (disposed) return;
         }
 
-        // 3. Try known last remoteId directly before full scan
+        // 3. Reuse already OS-connected / bonded Keravolt_Gateway first.
+        // ESP32 stops advertising while connected, so scanning alone will miss it!
         final prefs = await SharedPreferences.getInstance();
         final savedRemoteId = prefs.getString(_kLastBleRemoteId);
         BluetoothDevice? target;
 
-        if (savedRemoteId != null &&
+        try {
+          final existing = <BluetoothDevice>[
+            ...FlutterBluePlus.connectedDevices,
+            ...await FlutterBluePlus.systemDevices([Guid(homeServiceUuid)]),
+          ];
+          for (final dev in existing) {
+            final matchesSaved =
+                savedRemoteId != null &&
+                savedRemoteId.isNotEmpty &&
+                dev.remoteId.str.toUpperCase() == savedRemoteId.toUpperCase();
+            if (isKeravoltDevice(dev) || matchesSaved) {
+              target = dev;
+              setHealth(
+                BleLinkStatus.connecting,
+                deviceId: dev.remoteId.str,
+                message: 'Reusing active Bluetooth link...',
+              );
+              if (!dev.isConnected) {
+                await dev.connect(
+                  autoConnect: false,
+                  timeout: const Duration(seconds: 8),
+                );
+              }
+              break;
+            }
+          }
+        } catch (_) {
+          target = null;
+        }
+
+        // 4. Try known last remoteId directly before full scan
+        if (target == null &&
+            savedRemoteId != null &&
             savedRemoteId.isNotEmpty &&
             directConnectFailures < 2) {
           setHealth(
@@ -283,7 +332,10 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
           );
           try {
             final candidate = BluetoothDevice.fromId(savedRemoteId);
-            await candidate.connect(timeout: const Duration(seconds: 6));
+            await candidate.connect(
+              autoConnect: false,
+              timeout: const Duration(seconds: 8),
+            );
             target = candidate;
             directConnectFailures = 0;
           } catch (_) {
@@ -295,7 +347,7 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
           }
         }
 
-        // 4. Scan if direct reconnect failed or no saved device
+        // 5. Scan if direct reconnect failed or no saved device
         if (target == null) {
           setHealth(
             BleLinkStatus.scanning,
@@ -305,12 +357,8 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
           StreamSubscription? scanSub;
           scanSub = FlutterBluePlus.onScanResults.listen((results) {
             for (final r in results) {
-              final matchesUuid = r.advertisementData.serviceUuids.any(
-                (u) => u.toString().toLowerCase() == homeServiceUuid,
-              );
-              final matchesName =
-                  r.advertisementData.advName == 'Keravolt_Gateway';
-              if ((matchesUuid || matchesName) && !scanCompleter.isCompleted) {
+              if (isKeravoltDevice(r.device, adv: r.advertisementData) &&
+                  !scanCompleter.isCompleted) {
                 scanCompleter.complete(r.device);
                 break;
               }
@@ -322,6 +370,14 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
               timeout: const Duration(seconds: 12),
               androidUsesFineLocation: false,
             );
+            // Also inspect cached scan results immediately in case device was already seen.
+            for (final r in FlutterBluePlus.lastScanResults) {
+              if (isKeravoltDevice(r.device, adv: r.advertisementData) &&
+                  !scanCompleter.isCompleted) {
+                scanCompleter.complete(r.device);
+                break;
+              }
+            }
             target = await scanCompleter.future.timeout(
               const Duration(seconds: 13),
             );
@@ -338,7 +394,10 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
             deviceId: target.remoteId.str,
             message: 'Connecting to ${target.remoteId.str}...',
           );
-          await target.connect(timeout: const Duration(seconds: 10));
+          await target.connect(
+            autoConnect: false,
+            timeout: const Duration(seconds: 10),
+          );
         }
 
         if (disposed) {
@@ -350,14 +409,18 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
         directConnectFailures = 0;
         await prefs.setString(_kLastBleRemoteId, target.remoteId.str);
 
-        // Request higher MTU to match ESP32 NimBLE setMTU(247) (non-fatal if unsupported).
-        if (Platform.isAndroid) {
+        // Give Android GATT cache a short settle window after connecting.
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (disposed) return;
+
+        // Only request MTU 247 if current MTU is smaller (flutter_blue_plus auto-requests 512 on Android).
+        if (Platform.isAndroid && target.mtuNow < 247) {
           try {
-            await target.requestMtu(247);
+            await target.requestMtu(247).timeout(const Duration(seconds: 4));
           } catch (_) {}
         }
 
-        // 5. Discover services & restore characteristics/notifications
+        // 6. Discover services & restore characteristics/notifications
         final services = await target.discoverServices();
         BluetoothCharacteristic? telemetryChar;
         BluetoothCharacteristic? controlChar;
@@ -412,6 +475,7 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
               .subtract(Duration(milliseconds: age))
               .toIso8601String();
           final reading = SolarTelemetry.fromJson(json, transport: 'ble');
+          lastPacketAt = DateTime.now();
           setHealth(
             BleLinkStatus.connected,
             deviceId: target?.remoteId.str,
@@ -421,7 +485,12 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
           controller.add(reading);
         }, onError: (_) {});
 
-        await telemetryChar.setNotifyValue(true);
+        try {
+          await telemetryChar.setNotifyValue(true);
+        } catch (_) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          await telemetryChar.setNotifyValue(true);
+        }
         if (!disposed) commandState.setCharacteristic(controlChar);
 
         backoffAttempt = 0;
@@ -431,7 +500,9 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
         setHealth(
           BleLinkStatus.connected,
           deviceId: target.remoteId.str,
-          message: 'Connected via BLE',
+          message: decoder.decodedPackets > 0
+              ? 'Live via BLE · ${decoder.decodedPackets} pkts'
+              : 'Connected, waiting for live BLE packets...',
         );
         activeConnecting = false;
 
@@ -457,8 +528,9 @@ final homeBleProvider = StreamProvider.autoDispose<SolarTelemetry>((
           );
           continue;
         }
-      } finally {
-        activeConnecting = false;
+      }
+      activeConnecting = false;
+      if (!disposed) {
         await teardownConnection();
       }
     }
