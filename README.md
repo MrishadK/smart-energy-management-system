@@ -4,7 +4,7 @@
 
 A private IoT energy-monitoring platform that brings real-time visibility to residential solar generation, battery status, and home electricity usage—all in a single mobile dashboard.
 
-> **Note:** This repository is a high-level project overview only. Firmware, hardware specifications, internal architecture, backend schemas, and deployment details are kept private.
+> **Source code availability:** This repository serves as a project overview only. The full source code, firmware, hardware designs, and backend configurations are intentionally not shared here, as they are maintained privately for proprietary and deployment-specific reasons.
 
 ## Screenshot
 

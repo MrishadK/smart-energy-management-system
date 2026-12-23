@@ -26,6 +26,25 @@ flutter_*.png
 .github/modernize/
 *.ino
 
+# Private source & internal files (kept local only)
+AGENTS.md
+.metadata
+analysis_options.yaml
+pubspec.yaml
+pubspec.lock
+shorebird.yaml
+supabase_schema.sql
+/android/
+/assets/
+/ios/
+/lib/
+/linux/
+/macos/
+/supabase/
+/test/
+/web/
+/windows/
+
 # Flutter repo-specific
 /bin/cache/
 /bin/internal/bootstrap.bat
