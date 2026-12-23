@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../themes/app_theme.dart';
 
-const String kCurrentAppChangelogVersion = '1.1.0+9';
+const String kCurrentAppChangelogVersion = '1.2.0+10';
 const String _kLastSeenChangelogKey = 'last_seen_changelog_version';
 
 class ChangelogEntry {
@@ -23,46 +23,39 @@ class ChangelogEntry {
 
 List<ChangelogEntry> get kReleaseChangelogEntries => [
   ChangelogEntry(
-    icon: Icons.home_rounded,
-    color: AppColors.primary,
-    title: 'Isometric Smart-Home Energy Scene',
-    description:
-        'Live photorealistic Kerala home scene with glowing animated power streams pinned to Solar, Battery, Grid pole, and Home AC, plus tap-to-inspect glass pills.',
-  ),
-  ChangelogEntry(
-    icon: Icons.layers_rounded,
-    color: AppColors.teal,
-    title: 'Floating Glass Nav & Back-to-Overview',
-    description:
-        'Translucent frosted-glass bottom pill bar tuned for 90/120 Hz. Pressing the phone Back button on any tab now returns smoothly to Overview first.',
-  ),
-  ChangelogEntry(
-    icon: Icons.wb_twilight_rounded,
+    icon: Icons.bolt_rounded,
     color: AppColors.solar,
-    title: 'Weather-Reactive Header & Hero Transitions',
+    title: 'Smooth One-Way Energy Flow',
     description:
-        'Nooradi sky header adapts to solar elevation and weather, with smooth Hero artwork transitions into Solar, Battery, and KSEB Bill screens.',
+        'Overview power streams now animate with sleek unidirectional comet pulses instead of symmetric dots, eliminating back-and-forth jitter.',
   ),
   ChangelogEntry(
-    icon: Icons.image_rounded,
-    color: AppColors.grid,
-    title: 'Bespoke Control, Gateway & Login Artwork',
-    description:
-        'New twilight solar-home Login & Empty screens, matte-obsidian ESP32 gateway hardware banner in Settings, and 1350 VA live source banner in Control.',
-  ),
-  ChangelogEntry(
-    icon: Icons.currency_rupee_rounded,
-    color: AppColors.batteryCharge,
-    title: 'Default ₹ (INR) Savings & KSEB Stability',
-    description:
-        'Overview savings now default to ₹6.75/kWh instead of USD, and live AC source classification stays rock-solid when KSEB sits at 237 V / 50.00 Hz.',
-  ),
-  ChangelogEntry(
-    icon: Icons.bluetooth_connected_rounded,
+    icon: Icons.power_settings_new_rounded,
     color: AppColors.warning,
-    title: 'BLE V6.2 Fix & Live Status Notification',
+    title: 'Honest Relay Reporting & Wiring Hint',
     description:
-        'Includes the >32-frame V6.2 BLE decoding fix, ongoing silent AC/Solar live notification, and Device Offline alerts OFF by default.',
+        'Control now clearly shows "Reported by ESP32" instead of falsely claiming physical relay confirmation, with a GPIO 4 / BC547 polarity check note.',
+  ),
+  ChangelogEntry(
+    icon: Icons.wifi_tethering_rounded,
+    color: AppColors.teal,
+    title: 'Local Hotspot Web OTA & Specs (192.168.4.1)',
+    description:
+        'Added a dedicated Local Web OTA card in Firmware & Device Management to connect to Keravolt-Gateway, open http://192.168.4.1, and bypass router isolation.',
+  ),
+  ChangelogEntry(
+    icon: Icons.storage_rounded,
+    color: AppColors.primary,
+    title: 'V6.3 Offline Queue & Auto DB Cleanup',
+    description:
+        'Parses V6.3 LittleFS offline flash buffer and SoftAP diagnostics, supports MTU-sized BLE packets, and pairs with nightly Supabase archiving (217 MB -> 16 MB).',
+  ),
+  ChangelogEntry(
+    icon: Icons.home_rounded,
+    color: AppColors.batteryCharge,
+    title: 'Isometric Home Scene & 90/120 Hz UI',
+    description:
+        'Retains the photorealistic Kerala home scene, floating glass nav, Back-to-Overview, ₹6.75 default INR savings, and ongoing silent live notification.',
   ),
 ];
 
@@ -155,7 +148,7 @@ class ChangelogSheet extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          'Update v1.1.0 · Build 9',
+                          'Update v1.2.0 · Build 10',
                           style: GoogleFonts.jetBrainsMono(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,

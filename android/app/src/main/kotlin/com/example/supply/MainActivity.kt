@@ -1,6 +1,7 @@
 package com.example.supply
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.core.content.ContextCompat
@@ -68,6 +69,25 @@ class MainActivity : FlutterActivity() {
                         result.success(
                             KeravoltLiveService.consumeRotatedRefreshToken(applicationContext),
                         )
+                    }
+
+                    "openLocalUrl" -> {
+                        val rawUrl = call.argument<String>("url")?.trim().orEmpty()
+                        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull()
+                        val scheme = uri?.scheme?.lowercase().orEmpty()
+                        if (uri == null || (scheme != "http" && scheme != "https")) {
+                            result.error("INVALID_URL", "Only http/https URLs are allowed", null)
+                            return@setMethodCallHandler
+                        }
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        }.onFailure { err ->
+                            result.error("OPEN_FAILED", err.message, null)
+                        }
                     }
 
                     else -> result.notImplemented()

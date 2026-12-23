@@ -187,7 +187,7 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
       case RelayCommandPhase.acknowledged:
         return 'Acknowledged';
       case RelayCommandPhase.applied:
-        return 'Confirmed Applied';
+        return 'Reported by ESP32';
       case RelayCommandPhase.failed:
         return 'Failed';
       case RelayCommandPhase.timedOut:
@@ -461,10 +461,10 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
               const SizedBox(height: 14),
               Text(
                 relay == null
-                    ? 'Confirmed State: Unknown'
+                    ? 'Reported State: Unknown'
                     : relay
-                    ? 'Confirmed: Grid Relay ON'
-                    : 'Confirmed: Grid Relay OFF',
+                    ? 'Reported: Grid Relay ON'
+                    : 'Reported: Grid Relay OFF',
                 style: GoogleFonts.inter(
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
@@ -592,6 +592,17 @@ class _HomeControlScreenState extends ConsumerState<HomeControlScreen> {
                       : () => ref.read(relayCommandProvider.notifier).reset(),
                 ),
               ],
+
+              const SizedBox(height: 12),
+              Text(
+                'Note: ESP32 reports software state only (no relay-coil feedback sensor). If the physical relay does not click or light up, verify GPIO 4 / BC547 wiring, 5 V coil supply, and RELAY_ACTIVE_LOW polarity (flip live in V6.3 at http://192.168.4.1).',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(
+                  fontSize: 11,
+                  color: AppColors.textMuted,
+                  height: 1.35,
+                ),
+              ),
 
               if (viaBle) ...[
                 const SizedBox(height: 8),

@@ -23,6 +23,12 @@ class BleFirmwareScreen extends ConsumerStatefulWidget {
 }
 
 class _BleFirmwareScreenState extends ConsumerState<BleFirmwareScreen> {
+  static const _localApChannel = MethodChannel(
+    'com.example.supply/live_service',
+  );
+  static const _defaultLocalApSsid = 'Keravolt-Gateway';
+  static const _localWebOtaUrl = 'http://192.168.4.1';
+
   final _updater = BleFirmwareUpdater();
   final _secret = TextEditingController();
   final _version = TextEditingController();
@@ -117,6 +123,30 @@ class _BleFirmwareScreenState extends ConsumerState<BleFirmwareScreen> {
       _statusMessage =
           'Verified 0xE9 app binary (${_fmtBytes(bytes.length)}). Enter 64-hex BLE OTA key to install.';
     });
+  }
+
+  Future<void> _copyText(String value, String label) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$label copied: $value'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _openLocalWebOta() async {
+    HapticFeedback.selectionClick();
+    if (Platform.isAndroid) {
+      try {
+        await _localApChannel.invokeMethod<bool>('openLocalUrl', {
+          'url': _localWebOtaUrl,
+        });
+        return;
+      } catch (_) {}
+    }
+    await _copyText(_localWebOtaUrl, 'Local Web OTA URL');
   }
 
   Future<void> _pickLocal() async {
@@ -454,7 +484,7 @@ class _BleFirmwareScreenState extends ConsumerState<BleFirmwareScreen> {
                 ),
                 _MetaLine(
                   'Available Methods',
-                  'Bluetooth LE OTA (V6.2) · Wi-Fi / Cloud Pull (device-configured)',
+                  'Local Hotspot Web OTA (192.168.4.1) · Bluetooth LE OTA (V6.2+)',
                 ),
                 if (ota.lastSuccessAt != null)
                   _MetaLine(
@@ -483,6 +513,120 @@ class _BleFirmwareScreenState extends ConsumerState<BleFirmwareScreen> {
                           ),
                     label: Text(_probingBle ? 'Probing...' : 'Probe BLE Info'),
                   ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // ─── Local ESP32 Hotspot Web OTA & Diagnostics ──────────
+          GlowCard(
+            glowColor: AppColors.teal,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppColors.teal.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        Icons.wifi_tethering_rounded,
+                        color: AppColors.teal,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Local Web OTA & Specs',
+                            style: GoogleFonts.inter(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Direct ESP32 hotspot · works even with router isolation',
+                            style: GoogleFonts.inter(
+                              fontSize: 11.5,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(height: 20),
+                _MetaLine(
+                  'ESP32 Hotspot SSID',
+                  v6?.localApSsid ?? _defaultLocalApSsid,
+                ),
+                _MetaLine('Web OTA & Diagnostics URL', _localWebOtaUrl),
+                _MetaLine(
+                  'Hotspot Status',
+                  v6?.localApActive == null
+                      ? 'Available on V6.3 firmware'
+                      : (v6!.localApActive!
+                            ? 'Active (${v6.localApClients ?? 0} client${(v6.localApClients ?? 0) == 1 ? '' : 's'})'
+                            : 'Off'),
+                ),
+                if (v6?.offlineFsReady != null)
+                  _MetaLine(
+                    'Offline Flash Queue',
+                    v6!.offlineFsReady!
+                        ? '${v6.offlinePendingCount ?? 0} queued · ${_fmtBytes(v6.offlineFsUsedBytes)} / ${_fmtBytes(v6.offlineFsTotalBytes)}'
+                        : 'Unavailable',
+                  ),
+                if (v6?.offlineLastFlushCode != null &&
+                    v6!.offlineLastFlushCode != 0)
+                  _MetaLine(
+                    'Last Queue Sync HTTP',
+                    '${v6.offlineLastFlushCode}',
+                  ),
+                const SizedBox(height: 8),
+                Text(
+                  '1. Connect phone Wi-Fi to "${v6?.localApSsid ?? _defaultLocalApSsid}" (password: your OTA password).\n'
+                  '2. Open $_localWebOtaUrl to view full live specs, sensor faults, offline queue, and flash .bin firmware (user: admin).',
+                  style: GoogleFonts.inter(
+                    fontSize: 11.5,
+                    color: AppColors.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _openLocalWebOta,
+                      icon: const Icon(Icons.open_in_browser_rounded, size: 17),
+                      label: const Text('Open 192.168.4.1'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _copyText(
+                        v6?.localApSsid ?? _defaultLocalApSsid,
+                        'Hotspot SSID',
+                      ),
+                      icon: const Icon(Icons.wifi_rounded, size: 16),
+                      label: const Text('Copy SSID'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          _copyText(_localWebOtaUrl, 'Local Web OTA URL'),
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      label: const Text('Copy URL'),
+                    ),
+                  ],
                 ),
               ],
             ),

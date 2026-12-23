@@ -46,7 +46,7 @@ class _EnergyFlowCardState extends State<EnergyFlowCard>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2200),
+      duration: const Duration(milliseconds: 3000),
     )..repeat();
   }
 
@@ -424,34 +424,87 @@ class _IsometricFlowPainter extends CustomPainter {
 
   void _drawStream(Canvas canvas, Path path, Color color) {
     final glow = Paint()
-      ..color = color.withValues(alpha: 0.22)
-      ..strokeWidth = 7.0
+      ..color = color.withValues(alpha: 0.16)
+      ..strokeWidth = 7.5
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
     canvas.drawPath(path, glow);
 
     final base = Paint()
-      ..color = color.withValues(alpha: 0.58)
-      ..strokeWidth = 2.2
+      ..color = color.withValues(alpha: 0.40)
+      ..strokeWidth = 2.0
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
     canvas.drawPath(path, base);
 
-    final dotGlow = Paint()
-      ..color = color.withValues(alpha: 0.55)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-    final dot = Paint()..color = Colors.white;
+    final metrics = path.computeMetrics();
+    for (final metric in metrics) {
+      final totalLen = metric.length;
+      if (totalLen <= 0) continue;
 
-    for (final metric in path.computeMetrics()) {
-      for (var i = 0; i < 3; i++) {
-        final t = (progress + i / 3.0) % 1.0;
-        final tangent = metric.getTangentForOffset(metric.length * t);
+      // Two evenly spaced directional comet pulses (prevents wagon-wheel
+      // reverse-motion illusion on short curves and shows flow direction clearly).
+      const pulseCount = 2;
+      const tailSegments = 8;
+      final tailSpan = totalLen * 0.24;
+
+      for (var i = 0; i < pulseCount; i++) {
+        final headFrac = (progress + i / pulseCount) % 1.0;
+        final headDist = totalLen * headFrac;
+
+        // Tapered trailing glow behind the leading head (seamless wrap at 0/1)
+        for (var s = tailSegments; s >= 1; s--) {
+          final segStartDist = headDist - (tailSpan * s / tailSegments);
+          final segEndDist = headDist - (tailSpan * (s - 1) / tailSegments);
+          final alpha = (1.0 - s / (tailSegments + 1)) * 0.85;
+          final segPaint = Paint()
+            ..color = color.withValues(alpha: alpha)
+            ..strokeWidth = 2.0 + (1.0 - s / tailSegments) * 2.2
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round;
+          _drawWrappedSegment(
+            canvas,
+            metric,
+            totalLen,
+            segStartDist,
+            segEndDist,
+            segPaint,
+          );
+        }
+
+        // Bright leading energy spark
+        final tangent = metric.getTangentForOffset(headDist);
         if (tangent != null) {
-          canvas.drawCircle(tangent.position, 5.2, dotGlow);
-          canvas.drawCircle(tangent.position, 2.3, dot);
+          final headHalo = Paint()
+            ..color = color.withValues(alpha: 0.65)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+          canvas.drawCircle(tangent.position, 5.4, headHalo);
+          canvas.drawCircle(
+            tangent.position,
+            2.5,
+            Paint()..color = Colors.white,
+          );
         }
       }
+    }
+  }
+
+  void _drawWrappedSegment(
+    Canvas canvas,
+    PathMetric metric,
+    double totalLen,
+    double start,
+    double end,
+    Paint paint,
+  ) {
+    final s = start < 0 ? start + totalLen : start;
+    final e = end <= 0 ? end + totalLen : end;
+    if (s <= e) {
+      canvas.drawPath(metric.extractPath(s, e), paint);
+    } else {
+      canvas.drawPath(metric.extractPath(s, totalLen), paint);
+      canvas.drawPath(metric.extractPath(0, e), paint);
     }
   }
 

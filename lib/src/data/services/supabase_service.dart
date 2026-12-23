@@ -839,10 +839,10 @@ class RelayCommandNotifier extends Notifier<RelayCommandState> {
         phase: RelayCommandPhase.applied,
         transport: state.transport,
         message: state.targetCmd == 2
-            ? 'Applied · Auto mode active on gateway'
+            ? 'ESP32 reported Auto mode active (software state)'
             : state.targetCmd == 1
-            ? 'Applied · Grid relay ON confirmed'
-            : 'Applied · Grid relay OFF confirmed',
+            ? 'ESP32 reported Grid relay ON (no physical feedback sensor — check LED/click)'
+            : 'ESP32 reported Grid relay OFF (no physical feedback sensor — check LED/click)',
         updatedAt: DateTime.now(),
       );
     }

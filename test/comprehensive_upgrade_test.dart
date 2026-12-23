@@ -1321,5 +1321,73 @@ void main() {
         expect(reversedWiring.hasSolarCurrent, isFalse);
       },
     );
+
+    test(
+      'Parses V6.3 local hotspot, offline LittleFS queue & MTU-sized BLE chunks',
+      () {
+        final v63 = SolarTelemetry.fromJson({
+          'firmware_version': '6.3.0',
+          'solar_voltage': 36.5,
+          'solar_current': 4.2,
+          'solar_power': 153.3,
+          'diagnostics': {
+            'local_ap_active': true,
+            'local_ap_ssid': 'Keravolt-Gateway',
+            'local_ap_clients': 1,
+            'ble_subscribed': true,
+            'ota_free_space_bytes': 1966080,
+            'offline_fs_ready': true,
+            'offline_pending_count': 42,
+            'offline_pending_bytes': 2184,
+            'offline_fs_total_bytes': 196608,
+            'offline_fs_used_bytes': 8192,
+            'offline_last_flush_code': 201,
+          },
+        });
+        final d = v63.v6Diagnostics!;
+        expect(d.localApActive, isTrue);
+        expect(d.localApSsid, 'Keravolt-Gateway');
+        expect(d.localApClients, 1);
+        expect(d.bleSubscribed, isTrue);
+        expect(d.otaFreeSpaceBytes, 1966080);
+        expect(d.offlineFsReady, isTrue);
+        expect(d.offlinePendingCount, 42);
+        expect(d.offlinePendingBytes, 2184);
+        expect(d.offlineFsTotalBytes, 196608);
+        expect(d.offlineFsUsedBytes, 8192);
+        expect(d.offlineLastFlushCode, 201);
+
+        // Verify HomeBleDecoder accepts V6.3 180-byte MTU-sized 0xA1 chunks
+        final payload = jsonEncode({
+          'device_id': 'ESP32_MAIN_GATEWAY',
+          'firmware_version': '6.3.0',
+          'solar_voltage': 36.5,
+          'solar_power': 153.3,
+          'local_ap_active': true,
+          'offline_pending_count': 42,
+          'note': List.filled(260, 'x').join(),
+        });
+        final bytes = utf8.encode(payload);
+        final decoder = HomeBleDecoder();
+        const chunk = 180;
+        final count = (bytes.length + chunk - 1) ~/ chunk;
+        Map<String, dynamic>? decoded;
+        for (var i = 0; i < count; i++) {
+          final end = (i + 1) * chunk < bytes.length
+              ? (i + 1) * chunk
+              : bytes.length;
+          decoded = decoder.add([
+            0xa1,
+            7,
+            i,
+            count,
+            ...bytes.sublist(i * chunk, end),
+          ]);
+        }
+        expect(decoded, isNotNull);
+        expect(decoded!['firmware_version'], '6.3.0');
+        expect(decoded['offline_pending_count'], 42);
+      },
+    );
   });
 }

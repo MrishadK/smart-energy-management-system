@@ -160,6 +160,18 @@ class V6Diagnostics {
   final double? lastBleOtaPeakBytesPerS;
   final int? otaFreeSpaceBytes;
 
+  // V6.3 local hotspot Web OTA, BLE subscription & offline LittleFS buffer
+  final bool? localApActive;
+  final String? localApSsid;
+  final int? localApClients;
+  final bool? bleSubscribed;
+  final bool? offlineFsReady;
+  final int? offlinePendingCount;
+  final int? offlinePendingBytes;
+  final int? offlineFsTotalBytes;
+  final int? offlineFsUsedBytes;
+  final int? offlineLastFlushCode;
+
   const V6Diagnostics({
     this.bootId,
     this.bootCount,
@@ -262,6 +274,16 @@ class V6Diagnostics {
     this.lastBleOtaAvgBytesPerS,
     this.lastBleOtaPeakBytesPerS,
     this.otaFreeSpaceBytes,
+    this.localApActive,
+    this.localApSsid,
+    this.localApClients,
+    this.bleSubscribed,
+    this.offlineFsReady,
+    this.offlinePendingCount,
+    this.offlinePendingBytes,
+    this.offlineFsTotalBytes,
+    this.offlineFsUsedBytes,
+    this.offlineLastFlushCode,
   });
 
   factory V6Diagnostics.fromMap(Map<String, dynamic> m) {
@@ -367,6 +389,16 @@ class V6Diagnostics {
       lastBleOtaAvgBytesPerS: _d(m['last_ble_ota_avg_bytes_per_s']),
       lastBleOtaPeakBytesPerS: _d(m['last_ble_ota_peak_bytes_per_s']),
       otaFreeSpaceBytes: _i(m['ota_free_space_bytes']),
+      localApActive: _b(m['local_ap_active']),
+      localApSsid: _s(m['local_ap_ssid']),
+      localApClients: _i(m['local_ap_clients']),
+      bleSubscribed: _b(m['ble_subscribed']),
+      offlineFsReady: _b(m['offline_fs_ready']),
+      offlinePendingCount: _i(m['offline_pending_count']),
+      offlinePendingBytes: _i(m['offline_pending_bytes']),
+      offlineFsTotalBytes: _i(m['offline_fs_total_bytes']),
+      offlineFsUsedBytes: _i(m['offline_fs_used_bytes']),
+      offlineLastFlushCode: _i(m['offline_last_flush_code']),
     );
   }
 
