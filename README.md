@@ -1,299 +1,170 @@
 # Smart Solar & Grid Monitoring and Control System
 
-![Status](https://img.shields.io/badge/status-active%20development-orange) ![Flutter](https://img.shields.io/badge/Flutter-Dart-02569B?logo=flutter) ![ESP32](https://img.shields.io/badge/ESP32-Arduino-E7352C) ![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3FCF8E?logo=supabase) ![MQTT](https://img.shields.io/badge/MQTT-Telemetry-660066) ![License](https://img.shields.io/badge/license-Proprietary-red)
+![Status](https://img.shields.io/badge/status-active%20development-orange) ![Flutter](https://img.shields.io/badge/Flutter-Dart-02569B?logo=flutter) ![ESP32](https://img.shields.io/badge/ESP32-IoT%20Gateway-E7352C) ![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3FCF8E?logo=supabase) ![BLE](https://img.shields.io/badge/BLE-Local%20Sync-0082FC?logo=bluetooth) ![License](https://img.shields.io/badge/license-Proprietary-red)
 
-An IoT-based energy monitoring and control system designed to provide real-time visibility into residential solar generation, battery conditions and AC electrical consumption. The system combines ESP32-based electrical sensing, a Flutter application, MQTT live telemetry, Bluetooth Low Energy connectivity and Supabase cloud storage.
+An IoT-based energy monitoring and control system providing real-time visibility into residential solar generation, battery status, and AC electrical consumption. The platform pairs an embedded ESP32 sensing gateway with a Flutter mobile application, Supabase cloud backend, and local Bluetooth Low Energy (BLE) connectivity.
 
-The project aims to make small-scale hybrid energy systems easier to understand, monitor and manage, while providing a foundation for intelligent energy analytics and automated load control.
-
-> **Project status:** Active development and hardware prototype testing. Monitoring and local Wi-Fi OTA initialization have been demonstrated. Automated electrical switching, measurement accuracy under all operating conditions and end-to-end wireless firmware updates require further validation.
+> **Project status:** Active development. Live monitoring, cloud sync, BLE connectivity, historical analytics, and firmware update workflows are actively maintained. Automated switching and hardware-specific configurations are kept private.
 
 ## Contents
 
 - [Overview](#overview)
+- [Screenshot](#screenshot)
 - [Features](#features)
-- [System architecture](#system-architecture)
-- [Hardware](#hardware)
-- [Firmware](#firmware)
-- [Flutter application](#flutter-application)
-- [Cloud backend](#cloud-backend)
-- [Getting started](#getting-started)
-- [OTA firmware updates](#ota-firmware-updates)
-- [Energy calculations and measurement accuracy](#energy-calculations-and-measurement-accuracy)
-- [Known limitations](#known-limitations)
+- [System Architecture](#system-architecture)
+- [Hardware (High-Level)](#hardware-high-level)
+- [Flutter Application](#flutter-application)
+- [Cloud Backend](#cloud-backend)
+- [Security & Redacted Details](#security--redacted-details)
+- [Getting Started](#getting-started)
+- [Energy Calculations](#energy-calculations)
 - [Roadmap](#roadmap)
-- [Safety and security](#safety-and-security)
+- [Safety Notice](#safety-notice)
 - [License](#license)
 
 ## Overview
 
-Residential solar and battery installations often expose limited historical information through inverter and charge-controller displays. This project provides a unified monitoring interface for solar input, battery voltage, AC electrical measurements, device connectivity and historical energy trends.
+Residential solar and battery setups rarely expose rich historical analytics or remote diagnostics on built-in inverter displays. This project delivers a unified mobile interface for tracking solar generation, battery health, AC load behaviour, tariff-aware cost estimates, and device reliability.
 
 ### Objectives
 
-- Monitor DC solar generation and battery voltage alongside AC consumption.
-- Provide live data through MQTT and local Bluetooth connectivity.
-- Store historical telemetry in a cloud database.
-- Support remote configuration and controlled relay operations.
-- Improve visibility into energy usage, battery behaviour and sensor reliability.
-- Support maintainable firmware updates and future intelligent energy-management features.
+- Monitor DC solar input, battery state, and AC output in one dashboard.
+- Provide responsive cloud sync (Supabase Realtime) alongside direct local BLE access.
+- Track daily and historical energy trends with timestamp-based calculations.
+- Support remote configuration, calibration, and safely gated control workflows.
+- Surface device health, connectivity diagnostics, and smart anomaly alerts.
 
-### Screenshot 
-<img width="360" height="720" alt="WhatsApp Image 2026-12-20 at 12 21 00 PM" src="https://github.com/user-attachments/assets/52294e89-b476-4347-9b2b-d2978c23c9f8" />
+## Screenshot
+
+<img width="320" height="720" alt="Keravolt Mobile App Screenshot" src="https://github.com/user-attachments/assets/52294e89-b476-4347-9b2b-d2978c23c9f8" />
 
 ## Features
 
-| Feature | Current status |
+| Feature | Status |
 | --- | --- |
-| Solar voltage, current and power monitoring | Implemented; calibration and noise testing ongoing |
-| Battery voltage monitoring | Implemented; load-dependent accuracy under investigation |
-| AC voltage, current, active power and frequency | Implemented via PZEM |
-| AC power factor | Supported by PZEM; verify exposure in each telemetry transport |
-| Live MQTT dashboard | Implemented |
-| Supabase historical telemetry and configuration | Implemented |
-| BLE local connectivity | Implemented |
-| Historical charts and energy analytics | Implemented; calculation improvements planned |
-| Battery percentage and configuration | Implemented as an estimate |
-| Authentication and device management | Present in Flutter source |
-| Local battery/offline notifications | Present in Flutter source |
-| Solar position and sunrise/sunset support | Present in Flutter source |
-| Manual and automatic relay control | Software present; hardware commissioning required |
-| Local Wi-Fi OTA firmware updates | Initialized on hardware; transfer validation pending |
-| Firmware binary listing via cloud storage | Present in Flutter source |
-| App-triggered remote OTA | Planned |
-| Advanced battery runtime prediction and diagnostics | Planned |
+| Live solar, battery, and AC telemetry dashboard | Implemented |
+| Dynamic energy-flow visualization | Implemented |
+| Supabase Realtime cloud updates | Implemented |
+| Direct Bluetooth Low Energy (BLE) live stream | Implemented |
+| Historical charts & calendar navigation | Implemented |
+| Tariff-aware electricity cost estimation | Implemented |
+| Weather & astronomical solar production estimation | Implemented |
+| Battery state-of-charge & health estimation | Implemented (estimated) |
+| Authentication & device management | Implemented |
+| System health & connectivity diagnostics | Implemented |
+| Smart alerts (voltage anomalies, peak-load nudges, fault checks) | Implemented |
+| Local foreground live-notification service | Implemented |
+| Firmware update management (BLE / local OTA workflows) | Implemented |
+| Relay control interface (manual / auto modes) | Implemented (commissioning gated) |
 
-## System architecture
+## System Architecture
 
 ```mermaid
 flowchart LR
-    PV[Solar array] --> MPPT[MPPT charge controller]
-    MPPT --> BAT[12 V battery]
+    PV[Solar Array] --> MPPT[MPPT Controller]
+    MPPT --> BAT[Battery Bank]
     BAT --> INV[Inverter]
-    GRID[Utility supply] --> INV
-    INV --> LOAD[Supported AC loads]
-    PV -. DC voltage and current .-> ESP[ESP32]
-    BAT -. Voltage sensing .-> ESP
-    AC[Instrumented AC circuit] -. PZEM meter / UART .-> ESP
-    ESP <--> MQTT[MQTT broker]
-    ESP <--> DB[Supabase REST / configuration]
-    ESP <--> BLE[Bluetooth LE]
-    MQTT <--> APP[Flutter application]
-    DB <--> APP
+    GRID[Utility Grid] --> INV
+    INV --> LOAD[AC Loads]
+    PV -. DC Sensing .-> GW[IoT Gateway]
+    BAT -. Voltage Sensing .-> GW
+    LOAD -. AC Metering .-> GW
+    GW <--> CLOUD[Cloud Backend]
+    GW <--> BLE[Bluetooth LE]
+    CLOUD <--> APP[Flutter App]
     BLE <--> APP
-    ESP -. Commissioned control only .-> RELAY[Relay control interface]
+    GW -. Gated Control .-> RELAY[Isolated Relay Interface]
 ```
 
-This is a logical architecture diagram, not a wiring schematic. The PZEM monitors the AC circuit on which its voltage inputs and current transformer are installed. Its measurements are not automatically equivalent to utility import, inverter load or total household consumption. Those meanings depend on installation topology.
+*This is a high-level logical diagram, not a wiring schematic.*
 
-### Data flow
+### Data Flow
 
-1. The ESP32 samples the DC voltage dividers, ACS712 current sensor and PZEM AC meter.
-2. Sensor readings are filtered, calibrated and checked for validity.
-3. Live telemetry is published to MQTT; periodic records are uploaded to Supabase.
-4. The Flutter application displays live data and retrieves historical measurements.
-5. BLE provides a local communication path with compatible firmware.
-6. Configuration and control requests are processed subject to firmware safety restrictions.
+1. The embedded gateway samples DC and AC electrical parameters with filtering and validity checks.
+2. Telemetry is uploaded securely to the cloud backend and streamed locally over BLE when connected.
+3. The Flutter app subscribes to live cloud updates and displays historical analytics, estimates, and diagnostics.
+4. Authorized configuration and control requests are validated before being applied on the device.
 
-## Hardware
+## Hardware (High-Level)
 
-### Prototype configuration
+Specific component models, ratings, wiring topologies, GPIO pin assignments, partition tables, and calibration constants are intentionally omitted from this public repository.
 
-| Component | Specification / purpose |
+| Subsystem | Role |
 | --- | --- |
-| Microcontroller | ESP32 Dev Module, classic ESP32, 4 MB flash |
-| Solar panels | 2 × 180 Wp, 360 Wp total, series configuration |
-| MPPT controller | Ashapower NOVA-40 |
-| Battery | 12 V, 100 Ah lead-acid |
-| Inverter | 1350 VA |
-| Solar current sensor | ACS712 30 A Hall-effect sensor |
-| Solar voltage sensing | Resistive voltage divider |
-| Battery voltage sensing | Resistive voltage divider |
-| AC meter | PZEM-004T, 100 A CT variant |
-| Control interface | GPIO-controlled relay driver; commissioning required |
-| Connectivity | Wi-Fi and BLE |
+| Embedded gateway | Wi-Fi & BLE microcontroller running custom firmware |
+| Solar subsystem | PV array with MPPT charge controller |
+| Storage subsystem | Rechargeable DC battery bank |
+| AC subsystem | Hybrid inverter and instrumented AC circuit |
+| Sensing layer | Isolated/conditioned DC voltage, DC current, and AC energy sensors |
+| Control layer | Gated relay driver interface (isolated from mains) |
 
-### Solar array specifications
+## Flutter Application
 
-| Parameter | Per panel | Series array (nominal) |
-| --- | ---: | ---: |
-| Rated power | 180 Wp | 360 Wp |
-| Maximum-power voltage (Vmp) | 20.0 V | 40.0 V |
-| Maximum-power current (Imp) | 9.01 A | 9.01 A |
-| Open-circuit voltage (Voc) | 22.5 V | 45.0 V |
-| Short-circuit current (Isc) | 9.53 A | 9.53 A |
+Built with Flutter and Riverpod using a layered structure (domain models/services, data providers/services, and presentation screens/widgets).
 
-Values are nominal nameplate ratings, not guaranteed operating readings. Temperature, irradiance, shading, charge-controller behaviour and battery state affect actual output. Cold-weather Voc can exceed nominal Voc.
-
-### ESP32 pin assignments (V5)
-
-| Function | GPIO | Direction |
-| --- | ---: | --- |
-| Solar voltage | 35 | ADC input |
-| Battery voltage | 34 | ADC input |
-| ACS712 output | 32 | ADC input |
-| Relay control | 4 | Digital output |
-| Wi-Fi indicator | 2 | Digital output |
-| PZEM UART RX | 16 | Input |
-| PZEM UART TX | 17 | Output |
-
-The ADC inputs use ADC1 channels, allowing Wi-Fi operation alongside analog sampling. Sensor conditioning must keep signals within the ESP32's permitted input range. These assignments describe the firmware, not a complete electrical installation guide.
-
-## Firmware
-
-The firmware is developed using the Arduino framework for ESP32. V5 incorporates continuous sensing, local networking, cloud synchronization, BLE and local Wi-Fi OTA support.
-
-### Core functions
-
-- Periodic ADC sampling and filtering.
-- Voltage and current calibration.
-- Sensor validity checking and unavailable-value handling.
-- PZEM UART communication.
-- MQTT telemetry publication.
-- Supabase REST telemetry and configuration synchronization.
-- BLE communication and control support.
-- Persistent energy counters using ESP32 Preferences/NVS.
-- Relay control with safety restrictions and timing rules.
-- ArduinoOTA update service.
-
-### Timing configuration
-
-| Operation | Configured interval |
-| --- | ---: |
-| Sensor sampling | 1 second |
-| MQTT publication | 2 seconds |
-| Supabase telemetry upload | 10 seconds |
-| Cloud configuration retrieval | 5 seconds |
-| Energy counter persistence | 5 minutes |
-
-Actual network delivery intervals vary with request latency, connectivity and scheduling. Observed cloud uploads have often been approximately 11–13 seconds apart. Analytics must not assume a fixed delivery interval.
-
-### Firmware dependencies
-
-- Arduino core for ESP32 (including WiFi, HTTPClient, WiFiClientSecure, Preferences and ArduinoOTA)
-- ArduinoJson
-- PubSubClient
-- PZEM004Tv30
-- NimBLE-Arduino (compatible with the firmware's NimBLE API)
-
-## Flutter application
-
-The application uses Flutter and Riverpod to organize presentation, domain models, data services and shared state.
-
-### Application modules
+### Application Modules
 
 | Module | Purpose |
 | --- | --- |
-| Dashboard | Live solar, battery and AC readings |
-| Energy flow | Visual representation of measured and estimated power flow |
-| Analytics | Historical telemetry and energy charts |
-| Battery | Voltage, configuration and estimated state of charge |
-| Home control | Relay and control-mode settings |
-| Insights | Energy-related summaries and recommendations |
-| Device tools | Device configuration and firmware-related utilities |
-| Authentication | Sign-in, registration and account management |
-| Notifications | Local battery and offline alerts |
-| Settings | Device, account and application preferences |
+| Overview | Live power readings, weather context, and energy flow |
+| Graphs & Energy | Historical trends, calendar date picker, and energy totals |
+| Solar Performance | Astronomical sunlight tracking and expected vs actual yield |
+| Battery | Estimated SoC, voltage trends, and health score |
+| Home Control | Relay status and control-mode management |
+| Insights | Tariff estimates, savings, and smart recommendations |
+| System Health | Device status, sensor quality, and connectivity diagnostics |
+| Firmware & Device Tools | Device info, calibration, and update management |
+| Auth & Settings | Account sign-in, preferences, notifications, and app updates |
 
-### Source layout
-
-The supplied application source follows this structure:
-
-```text
-lib/
-├── main.dart
-└── src/
-    ├── data/
-    │   ├── providers/
-    │   └── services/
-    │       ├── auth_service.dart
-    │       ├── ble_service.dart
-    │       ├── device_service.dart
-    │       ├── firmware_service.dart
-    │       ├── home_ble_service.dart
-    │       ├── network_service.dart
-    │       ├── notification_service.dart
-    │       ├── sun_tracking_service.dart
-    │       ├── supabase_service.dart
-    │       └── websocket_service.dart
-    ├── domain/
-    │   └── models/
-    │       ├── device.dart
-    │       └── solar_telemetry.dart
-    └── presentation/
-        ├── screens/
-        ├── themes/
-        └── widgets/
-```
-
-### Technology stack
+### Technology Stack
 
 | Layer | Technology |
 | --- | --- |
-| Mobile application | Flutter / Dart |
-| State management | flutter_riverpod |
-| Backend | Supabase / PostgreSQL |
-| Live messaging | mqtt_client |
-| Local connectivity | flutter_blue_plus |
-| Authentication | supabase_flutter |
-| Local preferences | shared_preferences |
-| Notifications | flutter_local_notifications |
-| Location and solar calculations | geolocator, sunrise_sunset_calc |
-| Network information | network_info_plus |
-| Permissions | permission_handler |
-| WebSocket support | web_socket_channel |
-| Typography and formatting | google_fonts, intl |
+| Mobile App | Flutter / Dart |
+| State Management | `flutter_riverpod` |
+| Backend & Auth | `supabase_flutter` (PostgreSQL, Realtime, Storage) |
+| Local Connectivity | `flutter_blue_plus` |
+| Local Storage | `shared_preferences` |
+| Notifications | `flutter_local_notifications` |
+| Optional Messaging | `mqtt_client`, `web_socket_channel` |
+| Location & Solar Math | `geolocator`, `sunrise_sunset_calc` |
+| UI & Formatting | `google_fonts`, `intl` |
 
-## Cloud backend
+## Cloud Backend
 
-Supabase stores historical device telemetry and configuration. MQTT provides the live messaging channel; cloud storage is also used for firmware binary discovery in the application.
+The cloud layer provides:
 
-### Existing database entities
+- **Time-series telemetry storage** with automated aggregation and retention policies.
+- **Device configuration & calibration storage** protected by row-level security (RLS).
+- **Realtime subscriptions** for low-latency dashboard updates.
+- **Authenticated user access** with device-scoped permissions.
+- **Private artifact storage** for firmware management workflows.
 
-| Entity | Purpose |
-| --- | --- |
-| `telemetry_data` | Historical electrical measurements and connectivity information |
-| `device_config` | Device configuration, calibration and control settings |
-| `firmware` storage bucket | Firmware binary storage/listing |
+*Schema definitions, table/bucket names, RLS policies, endpoints, and project identifiers are excluded from public documentation.*
 
-### Representative telemetry fields
+## Security & Redacted Details
 
-| Field | Unit / meaning |
-| --- | --- |
-| `created_at` | Record timestamp |
-| `solar_voltage` | V |
-| `solar_current` | A, PV-side current |
-| `solar_power` | W |
-| `battery_voltage` | V |
-| `battery_current` | A, nullable; requires actual battery-current sensing |
-| `battery_power` | W, nullable; requires appropriate measurements |
-| `grid_voltage` | V, measured AC circuit |
-| `grid_current` | A, measured AC circuit |
-| `grid_power` | W, measured AC active power |
-| `grid_frequency` | Hz |
-| `wifi_rssi` | dBm |
+To protect the physical installation and cloud infrastructure, the following items are **intentionally excluded** from this public repository:
 
-The `grid_` field names are legacy schema names and do not independently establish the AC source. Missing measurements should remain null rather than be presented as genuine zero values.
+- Embedded firmware source files (`*.ino` and private headers).
+- Exact hardware models, panel/battery/inverter ratings, wiring details, and GPIO pin maps.
+- Calibration offsets, sensor multipliers, and internal firmware thresholds.
+- OTA partition layouts, authentication keys, BLE secrets, Wi-Fi/MQTT credentials, and cloud endpoints.
+- Production database identifiers, deployment scripts, and signing keys.
 
-### Configuration
+All runtime secrets are stored locally outside version control.
 
-Device configuration supports solar and battery voltage multipliers, current sensor offset and sensitivity, control mode, relay request state and control revisions. Calibrate against independently verified measurements; do not copy calibration constants between devices without validation.
+## Getting Started
 
-## Getting started
-
-> The project is proprietary. Installation and development instructions are intended for the copyright holder and explicitly authorized collaborators. They do not grant a license to reuse the software.
+> This project is proprietary. The notes below are for the copyright holder and authorized collaborators only.
 
 ### Prerequisites
 
-- Flutter SDK and Dart compatible with the full project's `pubspec.yaml`.
-- Android SDK and platform tooling for Android builds.
-- Arduino IDE with the ESP32 board package and required libraries.
-- Authorized Supabase project and MQTT broker access.
-- Correctly assembled and safely commissioned sensing hardware.
+- Flutter SDK and Dart matching `pubspec.yaml`
+- Android SDK for Android builds
+- Authorized backend project credentials and local environment configuration
 
-### Application setup
-
-From the root of the complete Flutter project:
+### Run the App
 
 ```bash
 flutter doctor
@@ -303,140 +174,38 @@ flutter test
 flutter run
 ```
 
-To generate an Android release APK after configuring signing and production settings:
+To build split Android release APKs once signing and configuration are set up:
 
 ```bash
-flutter build apk --release
+flutter build apk --release --split-per-abi
 ```
 
-The supplied `lib` source alone is not a standalone Flutter project. A complete checkout must include `pubspec.yaml`, platform directories, any required assets, and project configuration. Dependency versions and build commands should be verified against that checkout.
+## Energy Calculations
 
-### Backend setup
-
-1. Provision an authorized Supabase project.
-2. Apply the project's reviewed database schema and migration files, when available.
-3. Configure authentication, device ownership, row-level security and storage access policies.
-4. Provision a restricted MQTT identity and appropriate topic permissions.
-5. Configure the application and firmware with their respective authorized connection settings.
-6. Verify telemetry ingestion and device-specific access before enabling control.
-
-Do not publish real credentials, tokens, broker passwords, OTA passwords or Wi-Fi passwords. Keep server-side secrets outside client applications. Public Supabase publishable keys still require properly configured RLS.
-
-### Firmware setup
-
-1. Open the V5 firmware sketch in Arduino IDE.
-2. Install the required ESP32 libraries and select **ESP32 Dev Module**.
-3. Configure the device's authorized Wi-Fi, MQTT, backend and OTA settings locally.
-4. Keep `partitions.csv` beside the sketch and select the Custom partition scheme on the 4 MB prototype.
-5. Verify that the compiled binary fits the actual OTA application slot.
-6. Flash via USB initially, with controlled electrical outputs safely isolated.
-7. Open Serial Monitor at 115200 baud and confirm boot, sensor status, connectivity and OTA initialization.
-8. Validate sensor measurements independently before enabling any control features.
-
-## OTA firmware updates
-
-V5 uses ArduinoOTA for firmware transfer over a reachable local Wi-Fi network. The prototype uses a custom 4 MB partition layout:
-
-| Partition | Offset | Size |
-| --- | --- | --- |
-| NVS | `0x9000` | `0x5000` |
-| OTA metadata | `0xE000` | `0x2000` |
-| Application slot 0 | `0x10000` | `0x1F0000` |
-| Application slot 1 | `0x200000` | `0x1F0000` |
-| Core dump | `0x3F0000` | `0x10000` |
-
-Each application slot has 2,031,616 bytes (1,984 KiB) of capacity. The V5 prototype compiled to approximately 1.37 MB and reported the expected flash and OTA slot sizes at runtime.
-
-After the initial USB upload, an authorized computer on the same reachable network can attempt upload using the Arduino IDE network port and the configured OTA password. If discovery fails, check local connectivity and mDNS discovery before investigating the firmware.
-
-**Current verification status:** OTA service initialization and partition layout were confirmed on hardware. A successful wireless firmware transfer has not yet been established in the available test record. Cloud-triggered and mobile-app-triggered firmware installation are not confirmed implemented features.
-
-## Energy calculations and measurement accuracy
-
-### Electrical quantities
-
-```text
-DC solar power (W) = solar voltage (V) × solar current (A)
-AC apparent power (VA) = RMS voltage (V) × RMS current (A)
-AC active power (W) = apparent power (VA) × power factor
-```
-
-Use the PZEM's measured active power when valid. Do not substitute VA for W. The ACS712 measures PV-side current, not net battery current. MPPT battery-side charging current may be higher than PV-side current because the controller converts higher PV voltage to lower battery voltage.
-
-### Energy integration target
-
-Energy analytics should integrate power using actual elapsed time. For consecutive valid samples:
-
-```text
-Energy (kWh) = ((P_previous + P_current) / 2) × elapsed_seconds / 3,600,000
-```
-
-A constant 100 W for one hour equals 0.100 kWh. Long communication gaps and invalid measurements should be excluded or explicitly represented as missing coverage. Historical estimates should not imply full coverage when measurements are unavailable.
-
-Timestamp-based integration and server-side historical aggregation are improvement targets; verify their implementation in the current branch before relying on calculated billing or savings figures.
-
-### Battery estimation
-
-The nominal battery energy is 12 V × 100 Ah = 1.2 kWh. Actual usable energy depends on battery condition, discharge rate, safe depth of discharge, temperature and inverter losses. Voltage-derived SoC is an estimate, particularly under charging or load. Accurate net current and runtime estimation require additional battery-side sensing and a validated operating-mode model.
-
-## Known limitations
-
-- Intermittent invalid solar measurements have been observed during inverter battery operation; the underlying cause is not yet confirmed.
-- Battery voltage can fluctuate under AC load. Independent measurement is needed to distinguish genuine voltage sag from ADC or grounding interference.
-- A voltage threshold alone cannot reliably distinguish utility supply from inverter output.
-- The prototype does not have a confirmed dedicated bidirectional battery-current sensor.
-- Historical energy totals may be inaccurate where the current app assumes a fixed sample interval or retrieves incomplete history.
-- Local OTA discovery may fail across isolated Wi-Fi clients or separate routers.
-- Automatic relay operation is deliberately not hardware-commissioned in the supplied V5 firmware.
-- The supplied application archive contains Dart source only; a complete Flutter build and regression test have not been performed for this README.
+- Energy totals use **trapezoidal integration over actual sample timestamps** rather than assuming fixed delivery intervals:
+  ```text
+  Energy (kWh) = ((P_previous + P_current) / 2) × elapsed_seconds / 3,600,000
+  ```
+- Invalid readings and excessive communication gaps are excluded from totals and surfaced transparently as unavailable/missing data.
+- Battery state-of-charge and runtime figures are voltage/model-based **estimates** and are clearly distinguished from directly measured values.
 
 ## Roadmap
 
-### Accuracy and analytics
+- [ ] Continued sensor accuracy and calibration refinement
+- [ ] Enhanced battery aging and runtime modeling
+- [ ] Expanded automated test coverage across analytics and billing modules
+- [ ] Further reliability improvements for offline buffering and reconnection
 
-- [ ] Timestamp-based energy integration and coverage reporting.
-- [ ] Paginated history and server-side time-bucket aggregation.
-- [ ] Improved lead-acid SoC estimates with confidence indicators.
-- [ ] Separate measured power, estimated energy flows and unavailable values.
+## Safety Notice
 
-### Reliability and control
-
-- [ ] Coordinated MQTT/Supabase/BLE source selection and adaptive polling.
-- [ ] Improved reconnection, message deduplication and data freshness.
-- [ ] Acknowledged relay commands with timeout and applied-state tracking.
-- [ ] Complete local OTA transfer testing and safe rollback strategy.
-- [ ] Authenticated app-triggered firmware updates with integrity verification.
-
-### Intelligent monitoring
-
-- [ ] Battery runtime ranges and net-discharge monitoring.
-- [ ] Weather-aware solar performance estimates.
-- [ ] System health dashboard with firmware and sensor diagnostics.
-- [ ] Persistent anomaly alerts with debounce, hysteresis and recovery states.
-- [ ] Expanded automated tests and hardware-in-the-loop verification.
-
-Roadmap items describe planned or unverified enhancements, not promises of current functionality. Review against the latest branch before updating their status.
-
-## Safety and security
-
-**Electrical safety:** This is a development-stage monitoring and control project, not a certified electrical protection system. Mains wiring, CT installation, battery connections and relay switching must be designed and commissioned by a qualified person. Use appropriate isolation, fuses, enclosures, cable ratings and independent electrical protection. Never rely on software alone for overload, battery or transfer-switch protection. Do not switch utility and inverter sources without appropriately rated, interlocked transfer equipment.
-
-**Security:** Keep Wi-Fi and OTA credentials private, enforce TLS certificate validation, restrict MQTT topics, apply device-scoped database RLS, and review authentication and authorization before deployment. Local OTA should not be exposed directly to the public internet. Review the firmware and app for embedded secrets and rotate any credentials previously exposed before publishing. These are deployment requirements, not a claim that all protections have been implemented.
+This repository contains monitoring and control software for a residential energy prototype. It is **not** a certified electrical protection system. Any mains wiring, DC high-current connections, battery installations, and relay switching must be designed and commissioned by a qualified professional with proper isolation, fusing, and independent hardware protection.
 
 ## License
 
 **Copyright © 2026 Muhammed Rishad K. All rights reserved.**
 
-This project is proprietary software. No permission is granted to use, reproduce, modify, redistribute, incorporate or commercially exploit the copyright holder's original software without prior written authorization, except as permitted by applicable law or GitHub's Terms of Service.
-
-Public visibility does not constitute an open-source license. Third-party libraries and components remain governed by their respective licenses. See the repository's `LICENSE` file for the applicable proprietary terms; include that file before publishing.
-
-For collaboration or licensing inquiries, contact the repository owner. Contributions and redistribution require prior authorization.
+This project is proprietary software. No permission is granted to use, reproduce, modify, redistribute, or commercially exploit the original software without prior written authorization, except as permitted by applicable law or GitHub's Terms of Service. Third-party dependencies remain governed by their respective licenses.
 
 ## Author
 
-**Muhammed Rishad K.** — Project design, embedded firmware, Flutter application and IoT integration.
-
----
-
-*Built to improve visibility into residential energy systems through connected sensing, reliable telemetry and intelligent energy management.*
+**Muhammed Rishad K.** — System design, embedded integration, Flutter application, and cloud architecture.
