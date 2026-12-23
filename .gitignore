@@ -24,6 +24,7 @@ migrate_working_dir/
 lib.zip
 flutter_*.png
 .github/modernize/
+*.ino
 
 # Flutter repo-specific
 /bin/cache/
