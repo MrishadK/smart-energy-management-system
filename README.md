@@ -6,9 +6,22 @@ A private IoT energy-monitoring platform that brings real-time visibility to res
 
 > **Source code availability:** This repository serves as a project overview only. The full source code, firmware, hardware designs, and backend configurations are intentionally not shared here, as they are maintained privately for proprietary and deployment-specific reasons.
 
-## Screenshot
+## Screenshots
 
-<img width="320" height="720" alt="Keravolt Mobile App" src="https://github.com/user-attachments/assets/52294e89-b476-4347-9b2b-d2978c23c9f8" />
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/01_overview.png" width="210" alt="Overview" /><br/><sub><b>Overview</b></sub></td>
+    <td align="center"><img src="screenshots/02_graphs.png" width="210" alt="Energy & Graphs" /><br/><sub><b>Energy & Graphs</b></sub></td>
+    <td align="center"><img src="screenshots/05_solar.png" width="210" alt="Solar Performance" /><br/><sub><b>Solar Performance</b></sub></td>
+    <td align="center"><img src="screenshots/06_battery.png" width="210" alt="Battery Bank" /><br/><sub><b>Battery Bank</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/03_control.png" width="210" alt="Grid Control" /><br/><sub><b>Grid Control</b></sub></td>
+    <td align="center"><img src="screenshots/04_insights.png" width="210" alt="Energy Insights" /><br/><sub><b>Energy Insights</b></sub></td>
+    <td align="center"><img src="screenshots/08_system_health.png" width="210" alt="System Health" /><br/><sub><b>System Health</b></sub></td>
+    <td align="center"><img src="screenshots/07_notifications.png" width="210" alt="Notifications" /><br/><sub><b>Notifications</b></sub></td>
+  </tr>
+</table>
 
 ## What It Does
 
