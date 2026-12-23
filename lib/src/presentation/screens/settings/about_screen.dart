@@ -60,13 +60,13 @@ class AboutScreen extends StatelessWidget {
         FlatCard(
           child: Column(
             children: [
-              _row('App Version', 'v1.2.0+10'),
+              _row('App Version', 'v1.2.1+11'),
               _divider(),
               _row('Platform', 'Keravolt IoT'),
               _divider(),
               _row('Backend', 'Supabase Realtime + BLE'),
               _divider(),
-              _row('Device Target', 'ESP32 V6.2 / V6.3 Gateway'),
+              _row('Device Target', 'ESP32 V6.2 / V6.4 Gateway'),
               _divider(),
               _row('Provisioning', 'Bluetooth LE + Wi-Fi'),
             ],

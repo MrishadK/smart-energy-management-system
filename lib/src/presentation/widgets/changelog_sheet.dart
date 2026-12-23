@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../themes/app_theme.dart';
 
-const String kCurrentAppChangelogVersion = '1.2.0+10';
+const String kCurrentAppChangelogVersion = '1.2.1+11';
 const String _kLastSeenChangelogKey = 'last_seen_changelog_version';
 
 class ChangelogEntry {
@@ -23,39 +23,32 @@ class ChangelogEntry {
 
 List<ChangelogEntry> get kReleaseChangelogEntries => [
   ChangelogEntry(
-    icon: Icons.bolt_rounded,
-    color: AppColors.solar,
-    title: 'Smooth One-Way Energy Flow',
+    icon: Icons.health_and_safety_rounded,
+    color: AppColors.success,
+    title: 'Lead-Acid Battery Health & Aging Score',
     description:
-        'Overview power streams now animate with sleek unidirectional comet pulses instead of symmetric dots, eliminating back-and-forth jitter.',
+        'Shunt-free 0–100 health score on the Battery screen tracking 14-day deep discharges, sulfation/undercharge risk, high peaks, and live inverter load sag.',
   ),
   ChangelogEntry(
-    icon: Icons.power_settings_new_rounded,
+    icon: Icons.notifications_active_rounded,
     color: AppColors.warning,
-    title: 'Honest Relay Reporting & Wiring Hint',
+    title: 'Smart Alert Upgrades (Quiet & Useful)',
     description:
-        'Control now clearly shows "Reported by ESP32" instead of falsely claiming physical relay confirmation, with a GPIO 4 / BC547 polarity check note.',
+        'Added KSEB grid surge (> 250 V), PK-tariff heavy-load nudge (> 900 W during 18:00–22:00 IST), and clear-sky loose-panel / MC4 fault check.',
+  ),
+  ChangelogEntry(
+    icon: Icons.bolt_rounded,
+    color: AppColors.solar,
+    title: 'Smooth Energy Flow & V6.4 Firmware Ready',
+    description:
+        'Pairs with Keravolt V6.4 ESP32 firmware (compile-verified): 448 KB LittleFS offline queue, 192.168.4.1 Web OTA + sparklines, BLE coexistence fix & glitch-free relay.',
   ),
   ChangelogEntry(
     icon: Icons.wifi_tethering_rounded,
     color: AppColors.teal,
-    title: 'Local Hotspot Web OTA & Specs (192.168.4.1)',
+    title: 'Local Hotspot Web OTA & Honest Relay Status',
     description:
-        'Added a dedicated Local Web OTA card in Firmware & Device Management to connect to Keravolt-Gateway, open http://192.168.4.1, and bypass router isolation.',
-  ),
-  ChangelogEntry(
-    icon: Icons.storage_rounded,
-    color: AppColors.primary,
-    title: 'V6.3 Offline Queue & Auto DB Cleanup',
-    description:
-        'Parses V6.3 LittleFS offline flash buffer and SoftAP diagnostics, supports MTU-sized BLE packets, and pairs with nightly Supabase archiving (217 MB -> 16 MB).',
-  ),
-  ChangelogEntry(
-    icon: Icons.home_rounded,
-    color: AppColors.batteryCharge,
-    title: 'Isometric Home Scene & 90/120 Hz UI',
-    description:
-        'Retains the photorealistic Kerala home scene, floating glass nav, Back-to-Overview, ₹6.75 default INR savings, and ongoing silent live notification.',
+        'Includes the Local Web OTA card in Firmware & Device Management, honest "Reported by ESP32" relay labeling, and nightly Supabase archive/purge.',
   ),
 ];
 
@@ -148,7 +141,7 @@ class ChangelogSheet extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          'Update v1.2.0 · Build 10',
+                          'Update v1.2.1 · Build 11',
                           style: GoogleFonts.jetBrainsMono(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,

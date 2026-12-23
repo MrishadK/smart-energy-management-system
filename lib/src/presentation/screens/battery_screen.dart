@@ -3,15 +3,62 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../data/providers/battery_config_provider.dart';
 import '../../data/providers/historical_analytics_provider.dart';
 import '../../data/providers/telemetry_provider.dart';
+import '../../data/services/supabase_service.dart';
 import '../../domain/models/solar_telemetry.dart';
+import '../../domain/services/battery_health_analyzer.dart';
 import '../themes/app_theme.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/hero_banner_card.dart';
 import '../widgets/liquid_battery_box.dart';
+
+final batteryHealthReportProvider = FutureProvider<BatteryHealthReport>((
+  ref,
+) async {
+  final ksebThreshold = ref.watch(gridVoltageThresholdProvider);
+  final recentWindow = ref.read(supabaseServiceProvider.notifier).recentBuffer;
+  try {
+    final rows = await Supabase.instance.client
+        .from('telemetry_daily')
+        .select(
+          'telemetry_date,battery_voltage_min,battery_voltage_max,battery_voltage_avg',
+        )
+        .eq('device_id', homeGatewayId)
+        .order('telemetry_date', ascending: false)
+        .limit(14)
+        .timeout(const Duration(seconds: 8));
+    final snapshots = <DailyBatterySnapshot>[];
+    for (final raw in (rows as List)) {
+      if (raw is! Map) continue;
+      final dateStr = raw['telemetry_date']?.toString();
+      final dt = dateStr != null ? DateTime.tryParse(dateStr) : null;
+      if (dt == null) continue;
+      snapshots.add(
+        DailyBatterySnapshot(
+          date: dt,
+          minV: (raw['battery_voltage_min'] as num?)?.toDouble(),
+          maxV: (raw['battery_voltage_max'] as num?)?.toDouble(),
+          avgV: (raw['battery_voltage_avg'] as num?)?.toDouble(),
+        ),
+      );
+    }
+    return BatteryHealthAnalyzer.evaluate(
+      dailyRows: snapshots,
+      recentWindow: recentWindow,
+      ksebThreshold: ksebThreshold,
+    );
+  } catch (_) {
+    return BatteryHealthAnalyzer.evaluate(
+      dailyRows: const [],
+      recentWindow: recentWindow,
+      ksebThreshold: ksebThreshold,
+    );
+  }
+});
 
 class BatteryScreen extends ConsumerWidget {
   final bool showBackHeader;
@@ -294,6 +341,19 @@ class BatteryScreen extends ConsumerWidget {
                   ],
                 ],
               ),
+            ),
+            const SizedBox(height: 14),
+
+            // ─── Lead-Acid Battery Health & Aging Score ──────────
+            Consumer(
+              builder: (_, ref2, __) {
+                final healthAsync = ref2.watch(batteryHealthReportProvider);
+                return healthAsync.when(
+                  data: (h) => _BatteryHealthScoreCard(report: h),
+                  loading: () => const SizedBox.shrink(),
+                  error: (_, __) => const SizedBox.shrink(),
+                );
+              },
             ),
             const SizedBox(height: 14),
 
@@ -598,6 +658,166 @@ class _VoltageHealthBar extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _BatteryHealthScoreCard extends StatelessWidget {
+  final BatteryHealthReport report;
+  const _BatteryHealthScoreCard({required this.report});
+
+  @override
+  Widget build(BuildContext context) {
+    final Color accent;
+    final String badge;
+    switch (report.grade) {
+      case BatteryHealthGrade.good:
+        accent = AppColors.success;
+        badge = 'GOOD';
+        break;
+      case BatteryHealthGrade.fair:
+        accent = AppColors.warning;
+        badge = 'FAIR';
+        break;
+      case BatteryHealthGrade.watch:
+        accent = AppColors.error;
+        badge = 'WATCH';
+        break;
+      case BatteryHealthGrade.insufficientData:
+        accent = AppColors.textMuted;
+        badge = 'NO DATA';
+        break;
+    }
+
+    return FlatCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: BatteryScreen._sectionHeader(
+                  Icons.health_and_safety_outlined,
+                  'BATTERY HEALTH SCORE (EST.)',
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  badge,
+                  style: GoogleFonts.inter(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: accent,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (!report.hasScore)
+            Text(
+              report.recommendation,
+              style: GoogleFonts.inter(
+                fontSize: 12.5,
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            )
+          else ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${report.score}',
+                  style: GoogleFonts.jetBrainsMono(
+                    fontSize: 30,
+                    fontWeight: FontWeight.w800,
+                    color: accent,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 5, left: 3),
+                  child: Text(
+                    '/ 100 · ${report.daysEvaluated}d window',
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              report.headline,
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              report.recommendation,
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            ),
+            const Divider(height: 20),
+            _DetailRow(
+              label: 'Sulfation Risk',
+              value:
+                  '${report.sulfationRisk} (${report.underchargedDays}d < 14.0 V)',
+              valueColor: report.sulfationRisk == 'Elevated'
+                  ? AppColors.error
+                  : (report.sulfationRisk == 'Moderate'
+                        ? AppColors.warning
+                        : AppColors.success),
+            ),
+            const SizedBox(height: 6),
+            _DetailRow(
+              label: 'Deep Discharges',
+              value:
+                  '${report.deepDischargeDays}d < 11.2 V · ${report.severeDischargeDays}d < 10.5 V',
+              valueColor: report.severeDischargeDays > 0
+                  ? AppColors.error
+                  : AppColors.textPrimary,
+            ),
+            if (report.lowestMinV != null && report.highestMaxV != null) ...[
+              const SizedBox(height: 6),
+              _DetailRow(
+                label: '14-Day Voltage Range',
+                value:
+                    '${report.lowestMinV!.toStringAsFixed(2)} V – ${report.highestMaxV!.toStringAsFixed(2)} V',
+              ),
+            ],
+            if (report.loadSagPer100W != null) ...[
+              const SizedBox(height: 6),
+              _DetailRow(
+                label: 'Live Load Sag',
+                value: '${report.loadSagPer100W!.toStringAsFixed(2)} V / 100 W',
+              ),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              'Voltage-only estimate (no shunt fitted). Verify distilled water & resting voltage after 2+ hrs off load for exact cell health.',
+              style: GoogleFonts.inter(
+                fontSize: 10.5,
+                color: AppColors.textMuted,
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

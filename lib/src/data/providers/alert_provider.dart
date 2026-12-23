@@ -32,6 +32,7 @@ class AlertMonitorNotifier extends Notifier<AlertsViewState> {
   static const _kMaxLoad = 'alert_thresh_max_load';
 
   final AlertEngine _engine = AlertEngine();
+  DateTime? _zeroSolarSinceUtc;
   DateTime? _lastLiveNotifAt;
   double? _lastLiveAcW;
   double? _lastLivePvV;
@@ -117,9 +118,30 @@ class AlertMonitorNotifier extends Notifier<AlertsViewState> {
     final mqttHealth = ref.read(mqttHealthProvider);
     final ksebThreshold = ref.read(gridVoltageThresholdProvider);
     final relayCmd = ref.read(relayCommandProvider);
+    final sunState = telemetryState.sunState;
+    final r = telemetryState.reading;
+    final nowUtc = DateTime.now().toUtc();
+    final cloudPct = sunState.cloudCoverPct?.toDouble();
+    final elevDeg = sunState.astro.elevationDeg;
+    final validZeroDaylight =
+        !sunState.isNight &&
+        elevDeg > 25.0 &&
+        cloudPct != null &&
+        cloudPct < 30.0 &&
+        r.hasSolarVoltage &&
+        r.hasSolarCurrent &&
+        r.displaySolarPower <= 2.0;
+    if (validZeroDaylight) {
+      _zeroSolarSinceUtc ??= nowUtc;
+    } else {
+      _zeroSolarSinceUtc = null;
+    }
+    final zeroSolarMins = _zeroSolarSinceUtc == null
+        ? 0
+        : nowUtc.difference(_zeroSolarSinceUtc!).inMinutes;
 
     final input = AlertEvaluationInput(
-      telemetry: telemetryState.reading,
+      telemetry: r,
       rollingWindow: service.recentBuffer,
       solarReport: telemetryState.solarReport,
       ksebThreshold: ksebThreshold,
@@ -127,7 +149,10 @@ class AlertMonitorNotifier extends Notifier<AlertsViewState> {
       lastEsp32SeenUtc: telemetryState.esp32LastSeen,
       lastSupabaseSyncUtc: supaHealth.lastSuccessAt,
       relayCommandState: relayCmd,
-      nowUtc: DateTime.now().toUtc(),
+      cloudCoverPct: cloudPct,
+      solarElevationDeg: elevDeg,
+      zeroSolarDaylightMinutes: zeroSolarMins,
+      nowUtc: nowUtc,
     );
 
     final prevHistoryCount = _engine.history.length;

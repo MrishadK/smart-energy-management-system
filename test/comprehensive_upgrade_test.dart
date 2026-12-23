@@ -17,6 +17,7 @@ import 'package:supply/src/data/services/supabase_service.dart';
 import 'package:supply/src/domain/models/solar_telemetry.dart';
 import 'package:supply/src/domain/models/v6_diagnostics.dart';
 import 'package:supply/src/domain/services/alert_engine.dart';
+import 'package:supply/src/domain/services/battery_health_analyzer.dart';
 import 'package:supply/src/domain/services/energy_integrator.dart';
 import 'package:supply/src/domain/services/kseb_tariff_engine.dart';
 import 'package:supply/src/domain/services/solar_analyzer.dart';
@@ -1387,6 +1388,113 @@ void main() {
         expect(decoded, isNotNull);
         expect(decoded!['firmware_version'], '6.3.0');
         expect(decoded['offline_pending_count'], 42);
+      },
+    );
+
+    test(
+      'Smart alerts trigger grid surge (>250V), PK heavy load (>900W), and clear-sky loose panel fault',
+      () {
+        final engine = AlertEngine();
+        // 19:30 IST = 14:00 UTC (PK 125% period)
+        final pkUtc = DateTime.utc(2026, 12, 23, 14, 0);
+        final surgeAndPk = SolarTelemetry.fromJson({
+          'grid_voltage': 250.7,
+          'grid_current': 4.1,
+          'grid_power': 960.0,
+          'grid_frequency': 50.0,
+          'grid_available': true,
+          'solar_voltage': 38.0,
+          'solar_current': 0.0,
+          'solar_power': 0.0,
+          'battery_voltage': 12.6,
+          'created_at': pkUtc.toIso8601String(),
+        });
+        final inputPk = AlertEvaluationInput(
+          telemetry: surgeAndPk,
+          rollingWindow: [surgeAndPk, surgeAndPk, surgeAndPk],
+          cloudCoverPct: 10.0,
+          solarElevationDeg: 35.0,
+          zeroSolarDaylightMinutes: 35,
+          lastEsp32SeenUtc: pkUtc,
+          lastSupabaseSyncUtc: pkUtc,
+          nowUtc: pkUtc,
+        );
+        for (var i = 0; i < 3; i++) {
+          engine.evaluate(inputPk);
+        }
+        final ids = engine.activeAlerts.map((a) => a.id).toSet();
+        expect(ids, contains(AlertRuleId.gridVoltageSurge));
+        expect(ids, contains(AlertRuleId.peakTariffHeavyLoad));
+        expect(ids, contains(AlertRuleId.possibleLoosePanelOrMc4));
+
+        // Outside PK (10:00 UTC = 15:30 IST) and normal voltage clears surge & PK alerts
+        final nlUtc = DateTime.utc(2026, 12, 23, 10, 0);
+        final normal = SolarTelemetry.fromJson({
+          'grid_voltage': 236.0,
+          'grid_current': 1.2,
+          'grid_power': 260.0,
+          'grid_frequency': 50.0,
+          'grid_available': true,
+          'solar_voltage': 34.0,
+          'solar_current': 4.0,
+          'solar_power': 136.0,
+          'battery_voltage': 13.2,
+          'created_at': nlUtc.toIso8601String(),
+        });
+        engine.evaluate(
+          AlertEvaluationInput(
+            telemetry: normal,
+            rollingWindow: [normal],
+            cloudCoverPct: 80.0,
+            solarElevationDeg: 20.0,
+            zeroSolarDaylightMinutes: 0,
+            lastEsp32SeenUtc: nlUtc,
+            lastSupabaseSyncUtc: nlUtc,
+            nowUtc: nlUtc,
+          ),
+        );
+        expect(engine.activeAlerts, isEmpty);
+      },
+    );
+
+    test(
+      'BatteryHealthAnalyzer flags deep discharges & undercharge without inventing score for <2 days',
+      () {
+        final empty = BatteryHealthAnalyzer.evaluate(dailyRows: const []);
+        expect(empty.hasScore, isFalse);
+        expect(empty.grade, BatteryHealthGrade.insufficientData);
+
+        final sample = BatteryHealthAnalyzer.evaluate(
+          dailyRows: [
+            DailyBatterySnapshot(
+              date: DateTime(2026, 12, 13),
+              minV: 12.05,
+              maxV: 13.97,
+            ),
+            DailyBatterySnapshot(
+              date: DateTime(2026, 12, 20),
+              minV: 10.70,
+              maxV: 14.49,
+            ),
+            DailyBatterySnapshot(
+              date: DateTime(2026, 12, 21),
+              minV: 9.50,
+              maxV: 15.31,
+            ),
+            DailyBatterySnapshot(
+              date: DateTime(2026, 12, 22),
+              minV: 10.59,
+              maxV: 15.11,
+            ),
+          ],
+        );
+        expect(sample.hasScore, isTrue);
+        expect(sample.deepDischargeDays, 3);
+        expect(sample.severeDischargeDays, 1);
+        expect(sample.underchargedDays, 1);
+        expect(sample.overVoltageDays, 2);
+        expect(sample.sulfationRisk, 'Moderate');
+        expect(sample.score!, lessThan(80));
       },
     );
   });

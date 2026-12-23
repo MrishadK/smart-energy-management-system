@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../models/solar_telemetry.dart';
+import 'kseb_tariff_engine.dart';
 import 'solar_analyzer.dart';
 
 enum AlertSeverity { info, warning, critical }
@@ -22,6 +23,9 @@ enum AlertRuleId {
   prolongedSupabaseSyncFailure,
   relayCommandFailure,
   staleMeasurements,
+  gridVoltageSurge,
+  peakTariffHeavyLoad,
+  possibleLoosePanelOrMc4,
 }
 
 class AlertThresholds {
@@ -30,6 +34,9 @@ class AlertThresholds {
   final double highBatteryVolts;
   final double batteryJitterSpanVolts;
   final double maxInverterContinuousWatts; // 1350VA ~ 1080W @ 0.8PF
+  final double gridSurgeVolts;
+  final double peakTariffHeavyLoadWatts;
+  final int loosePanelMinutes;
   final int offlineAfterSeconds;
   final int staleAfterSeconds;
   final int mqttStormReconnectThreshold;
@@ -42,6 +49,9 @@ class AlertThresholds {
     this.highBatteryVolts = 14.8,
     this.batteryJitterSpanVolts = 0.85,
     this.maxInverterContinuousWatts = 1080.0,
+    this.gridSurgeVolts = 250.0,
+    this.peakTariffHeavyLoadWatts = 900.0,
+    this.loosePanelMinutes = 30,
     this.offlineAfterSeconds = 90,
     this.staleAfterSeconds = 45,
     this.mqttStormReconnectThreshold = 4,
@@ -55,6 +65,9 @@ class AlertThresholds {
     double? highBatteryVolts,
     double? batteryJitterSpanVolts,
     double? maxInverterContinuousWatts,
+    double? gridSurgeVolts,
+    double? peakTariffHeavyLoadWatts,
+    int? loosePanelMinutes,
     int? offlineAfterSeconds,
     int? staleAfterSeconds,
     int? mqttStormReconnectThreshold,
@@ -69,6 +82,10 @@ class AlertThresholds {
           batteryJitterSpanVolts ?? this.batteryJitterSpanVolts,
       maxInverterContinuousWatts:
           maxInverterContinuousWatts ?? this.maxInverterContinuousWatts,
+      gridSurgeVolts: gridSurgeVolts ?? this.gridSurgeVolts,
+      peakTariffHeavyLoadWatts:
+          peakTariffHeavyLoadWatts ?? this.peakTariffHeavyLoadWatts,
+      loosePanelMinutes: loosePanelMinutes ?? this.loosePanelMinutes,
       offlineAfterSeconds: offlineAfterSeconds ?? this.offlineAfterSeconds,
       staleAfterSeconds: staleAfterSeconds ?? this.staleAfterSeconds,
       mqttStormReconnectThreshold:
@@ -160,6 +177,9 @@ class AlertEvaluationInput {
   final DateTime? lastEsp32SeenUtc;
   final DateTime? lastSupabaseSyncUtc;
   final RelayCommandState? relayCommandState;
+  final double? cloudCoverPct;
+  final double? solarElevationDeg;
+  final int zeroSolarDaylightMinutes;
   final DateTime nowUtc;
 
   const AlertEvaluationInput({
@@ -171,6 +191,9 @@ class AlertEvaluationInput {
     this.lastEsp32SeenUtc,
     this.lastSupabaseSyncUtc,
     this.relayCommandState,
+    this.cloudCoverPct,
+    this.solarElevationDeg,
+    this.zeroSolarDaylightMinutes = 0,
     required this.nowUtc,
   });
 }
@@ -355,6 +378,48 @@ class AlertEngine {
         (fresh == FreshnessStatus.stale || fresh == FreshnessStatus.offline);
     final staleClear = fresh == FreshnessStatus.live;
 
+    // 8. Smart alert upgrades (quiet, hysteresis-backed)
+    final acPresent =
+        hasFreshLive &&
+        t.gridValid == true &&
+        t.gridAvailable &&
+        t.gridVoltage > 50.0;
+    final gridSurge = acPresent && t.gridVoltage > thresholds.gridSurgeVolts;
+    final gridSurgeClear =
+        !acPresent || t.gridVoltage <= thresholds.gridSurgeVolts - 3.0;
+
+    final tod = KsebTodPeriod.atInstant(input.nowUtc);
+    final acMode = t.evaluateAcSource(input.ksebThreshold, w).mode;
+    final pkHeavyLoad =
+        acPresent &&
+        tod == KsebTodPeriod.peak &&
+        acMode != AcSourceMode.inverter &&
+        t.hasValidAcActivePower &&
+        t.gridPower > thresholds.peakTariffHeavyLoadWatts;
+    final pkHeavyLoadClear =
+        tod != KsebTodPeriod.peak ||
+        !acPresent ||
+        acMode == AcSourceMode.inverter ||
+        (t.hasValidAcActivePower &&
+            t.gridPower <= thresholds.peakTariffHeavyLoadWatts - 120.0);
+
+    final clearHighSun =
+        !isNight &&
+        input.solarElevationDeg != null &&
+        input.solarElevationDeg! > 25.0 &&
+        input.cloudCoverPct != null &&
+        input.cloudCoverPct! < 30.0;
+    final loosePanelFault =
+        hasFreshLive &&
+        clearHighSun &&
+        t.hasSolarVoltage &&
+        t.hasSolarCurrent &&
+        t.displaySolarPower <= 2.0 &&
+        input.zeroSolarDaylightMinutes >= thresholds.loosePanelMinutes;
+    final loosePanelClear =
+        !clearHighSun ||
+        (t.hasSolarVoltage && t.hasSolarCurrent && t.displaySolarPower > 5.0);
+
     final specs = <_RuleSpec>[
       _RuleSpec(
         id: AlertRuleId.criticalLowBattery,
@@ -537,6 +602,46 @@ class AlertEngine {
         triggered: staleData,
         cleared: staleClear,
         requiredSamples: 2,
+      ),
+      _RuleSpec(
+        id: AlertRuleId.gridVoltageSurge,
+        severity: AlertSeverity.warning,
+        category: AlertCategory.electrical,
+        title:
+            'KSEB Grid Voltage Surge (> ${thresholds.gridSurgeVolts.toStringAsFixed(0)} V)',
+        explanation:
+            'AC voltage reached ${t.gridVoltage.toStringAsFixed(1)} V (above ${thresholds.gridSurgeVolts.toStringAsFixed(0)} V threshold).',
+        recommendation:
+            'Monitor sensitive appliances (fridge/TV/chargers) and consider a stabilizer or surge protector if surges recur.',
+        triggered: gridSurge,
+        cleared: gridSurgeClear,
+        requiredSamples: 2,
+      ),
+      _RuleSpec(
+        id: AlertRuleId.peakTariffHeavyLoad,
+        severity: AlertSeverity.info,
+        category: AlertCategory.electrical,
+        title: 'Peak-Tariff Heavy Load (125% PK Rate)',
+        explanation:
+            'Drawing ${t.gridPower.toStringAsFixed(0)} W during KSEB Peak hours (18:00–22:00 IST, 125% tariff multiplier).',
+        recommendation:
+            'Shift flexible loads (iron, pump, washing machine) after 22:00 IST (OP) or 06:00–18:00 IST (NL 90%) to cut electricity cost.',
+        triggered: pkHeavyLoad,
+        cleared: pkHeavyLoadClear,
+        requiredSamples: debounce,
+      ),
+      _RuleSpec(
+        id: AlertRuleId.possibleLoosePanelOrMc4,
+        severity: AlertSeverity.warning,
+        category: AlertCategory.electrical,
+        title: 'Possible Loose Panel / MC4 Fault',
+        explanation:
+            'Clear sky (${(input.cloudCoverPct ?? 0).toStringAsFixed(0)}% cloud) with sun at ${(input.solarElevationDeg ?? 0).toStringAsFixed(0)}°, yet PV stayed ≤ 2 W for ${input.zeroSolarDaylightMinutes} min.',
+        recommendation:
+            'Check DC solar breaker, MC4 connectors, panel shade, and ACS712 wiring if battery is not full in float.',
+        triggered: loosePanelFault,
+        cleared: loosePanelClear,
+        requiredSamples: 1,
       ),
     ];
 
