@@ -7,7 +7,7 @@
 A private IoT energy-monitoring platform for residential solar, with live data, history, smart alerts and gated control modes, available through both cloud and local access.
 
 > [!NOTE]
-> This repository is a **project showcase only**. Source code, firmware, hardware designs and backend configurations are maintained privately for proprietary and deployment-specific reasons.
+> This repository is a **project showcase only**. Source code, firmware, hardware and circuit designs, and backend configurations are maintained privately for proprietary, safety and deployment-specific reasons.
 
 [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Status](#status) · [Safety](#safety) · [License](#license)
 
@@ -74,7 +74,7 @@ Up and running today:
 ## Safety
 
 > [!WARNING]
-> This is a monitoring and prototype control system, **not a certified electrical protection device**. All electrical work and protection must follow standard professional safety practices. For this reason, the circuit design is not shared.
+> This is a monitoring and prototype control system, **not a certified electrical protection device**. All electrical work and protection must follow standard professional safety practices.
 
 ## License
 
