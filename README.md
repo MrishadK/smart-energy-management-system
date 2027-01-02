@@ -78,6 +78,6 @@ Up and running today:
 
 ## License
 
-**Copyright © 2026 Muhammed Rishad K. All rights reserved.**
+**Copyright © 2027 Muhammed Rishad K. All rights reserved.**
 
 This is proprietary software. No permission is granted to copy, modify, redistribute or use any part of this project without prior written authorization.
